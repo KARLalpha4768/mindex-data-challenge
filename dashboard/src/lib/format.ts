@@ -50,6 +50,21 @@ export function formatRatioPct(value: unknown, digits = 2): string {
   return `${(n * 100).toFixed(digits)}%`;
 }
 
+/**
+ * Share of rows that are null, as a percentage (2 of 16 -> 12.5).
+ *
+ * Derived from the two counts rather than read from the profile's `null_pct`,
+ * because that field is a ratio in the pipeline's profile (0.125) and a
+ * percentage in the mock bundle (12.5). The counts mean the same thing in
+ * both, and they are the numbers printed beside the bar.
+ */
+export function nullSharePct(nullCount: unknown, rowCount: unknown): number {
+  const nulls = Number(nullCount);
+  const rows = Number(rowCount);
+  if (!Number.isFinite(nulls) || !Number.isFinite(rows) || rows <= 0) return 0;
+  return (nulls / rows) * 100;
+}
+
 /** `value` is already a percentage (12.34 -> "12.34%"). Unsigned. */
 export function formatAlreadyPct(value: unknown, digits = 2): string {
   const n = Number(value);

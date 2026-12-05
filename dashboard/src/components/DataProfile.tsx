@@ -3,7 +3,7 @@
 import React from "react";
 
 import { Badge, EmptyState, NullBar, SectionHeader, TableWrap } from "@/components/ui";
-import { formatInt } from "@/lib/format";
+import { formatInt, nullSharePct } from "@/lib/format";
 import { type Bundle, type ColumnProfile, resolveProfilingDatasets } from "@/lib/types";
 
 /**
@@ -120,7 +120,7 @@ export default function DataProfile({
                           <Badge tone={dtypeTone(col.dtype ?? "", col.name ?? "")}>{col.dtype ?? "unknown"}</Badge>
                         </td>
                         <td className="td">
-                          <NullBar pct={col.null_pct ?? 0} />
+                          <NullBar pct={nullSharePct(col.null_count, profile.row_count)} />
                           <span className="mt-0.5 block font-mono text-2xs text-ink-faint">
                             {formatInt(col.null_count ?? 0)} of {formatInt(profile.row_count ?? 0)}
                           </span>
