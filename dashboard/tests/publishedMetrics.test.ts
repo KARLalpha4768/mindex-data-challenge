@@ -21,7 +21,8 @@ import {
   resolveRecordedSql,
   rowsToCsv,
 } from "../src/lib/publishedMetrics";
-import type { Bundle } from "../src/lib/types";
+import { nullSharePct } from "../src/lib/format";
+import { resolveProfilingDatasets, type Bundle } from "../src/lib/types";
 
 let passed = 0;
 const failures: string[] = [];
@@ -46,6 +47,10 @@ const sandboxSrc = fs.readFileSync(
 );
 const analyticsSrc = fs.readFileSync(
   path.resolve(process.cwd(), "src", "components", "Analytics.tsx"),
+  "utf8",
+);
+const chartsSrc = fs.readFileSync(
+  path.resolve(process.cwd(), "src", "components", "MetricCharts.tsx"),
   "utf8",
 );
 
@@ -165,6 +170,24 @@ console.log("\nheadline figures");
   );
 }
 
+console.log("\nnull share on the profile page");
+
+{
+  check("2 nulls of 16 rows is 12.5 percent", nullSharePct(2, 16) === 12.5);
+  check("no rows is 0 percent, not NaN", nullSharePct(0, 0) === 0 && nullSharePct(3, 0) === 0);
+  check("a missing count is 0 percent", nullSharePct(undefined, 16) === 0);
+
+  // The pipeline's profile carries null_pct as a ratio. Rendering it as a
+  // percentage printed 0.13% beside "2 of 16".
+  const stores = resolveProfilingDatasets(bundle.profiling).stores;
+  const region = stores?.columns?.find((column) => column?.name === "region");
+  check(
+    "stores.region in the shipped bundle reads 12.5 percent",
+    !!stores && !!region && nullSharePct(region.null_count, stores.row_count) === 12.5,
+    JSON.stringify(region ?? null),
+  );
+}
+
 console.log("\nsource no longer ships the retired figures");
 
 {
@@ -174,6 +197,11 @@ console.log("\nsource no longer ships the retired figures");
   check("the analytics source dropped the $24,819.30 headline", !analyticsSrc.includes("24,819.30") && !analyticsSrc.includes("24819.30"));
   check("the analytics source dropped the 5% all-clear", !analyticsSrc.includes("5.0%") && !analyticsSrc.includes("within 5"));
   check("the analytics source dropped the two-day June claim", !analyticsSrc.includes("2 days") && !analyticsSrc.includes("2-day"));
+  check("the chart captions dropped the two-day June claim", !chartsSrc.includes("2 days") && !chartsSrc.includes("2-day"));
+  check(
+    "the return-rate caption states the denominator the query uses",
+    !chartsSrc.includes("SUM(returned units) / SUM(sold units)"),
+  );
   check(
     "normalising SQL folds case and drops a comment",
     normaliseSql("SELECT 1\n-- note\n") === "select 1",

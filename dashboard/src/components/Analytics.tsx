@@ -265,7 +265,9 @@ function MetricCard({
 
       <div className="space-y-4 px-5 py-4">
         {/* Chart, where shape carries information the table cannot. */}
-        {(id === "mom_revenue_by_category" || id === "mom_growth_by_category") && <MomGrowthChart rows={metric.rows} />}
+        {(id === "mom_revenue_by_category" || id === "mom_growth_by_category") && (
+          <MomGrowthChart rows={metric.rows} partialMonth={partialMonth} />
+        )}
         {id === "return_rate_by_store" && (
           <ReturnRateChart rows={metric.rows} units={metric.column_units} />
         )}
