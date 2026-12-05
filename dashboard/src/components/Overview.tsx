@@ -6,7 +6,8 @@ import { Badge, EmptyState, SectionHeader, SeverityBadge, Stat, TableWrap } from
 import RevenueSimulator from "@/components/RevenueSimulator";
 import { SEVERITY_ORDER, type ViewId } from "@/lib/config";
 import { formatCurrency, formatInt } from "@/lib/format";
-import { type Bundle, type DefectView, resolveCleanedCounts } from "@/lib/types";
+import { buildHeadlineFacts } from "@/lib/headlineFacts";
+import { type Bundle, type DefectView } from "@/lib/types";
 
 /**
  * Overview — the eight-minute pitch.
@@ -91,11 +92,12 @@ export default function Overview({
    */
   onSelectView?: (view: ViewId) => void;
 }) {
-  const rawTotal = Object.values(bundle.run.row_counts.raw ?? {}).reduce((a, b) => a + b, 0);
-  const cleanCounts = resolveCleanedCounts(bundle.run.row_counts);
-  const cleanTotal = Object.values(cleanCounts).reduce((a, b) => a + b, 0);
-  const factSalesCount = bundle.run.row_counts.warehouse?.fact_sales ?? cleanCounts.transactions ?? 474;
-  const quarantinedCount = bundle.run.row_counts.quarantined ?? 38;
+  const facts = buildHeadlineFacts(bundle);
+  const cleanCounts = facts.cleaned;
+  const disposition = facts.disposition;
+  const factLine = disposition?.balances
+    ? `${formatInt(disposition.kept)} kept + ${formatInt(disposition.quarantined)} quarantined + ${formatInt(disposition.dropped)} duplicates dropped = ${formatInt(disposition.raw)} transaction rows. Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows (the ${formatInt(disposition.quarantined)} excluded, the ${formatInt(disposition.dropped)} dropped duplicates, and ${formatInt(facts.otherQuarantineFileRows)} store/product evidence rows). Cleaned tables sum to ${formatInt(facts.cleanedAllTables)} — stores + products + transactions, not a fact-table count.`
+    : `${formatInt(facts.factSales)} fact rows. Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows.`;
   // WHY count from the bundle rather than write "5" or "6": the metric registry
   // has changed size twice during this project, and each time a hardcoded
   // number in this file survived the change and started lying.
@@ -266,7 +268,7 @@ export default function Overview({
 
       {/* ── Interactive What-If Revenue & Governance Simulator ─────────── */}
       <section aria-labelledby="simulator-heading" className="space-y-4">
-        <RevenueSimulator />
+        <RevenueSimulator facts={facts} />
       </section>
 
       {/* ── Executive Architecture & Verification Briefing ──────────────── */}
@@ -282,8 +284,17 @@ export default function Overview({
           </div>
           <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
             <Badge tone="ok">17/17 defect classes reconciled</Badge>
-            <Badge tone="mono">{formatInt(factSalesCount)} fact sales rows</Badge>
-            <Badge tone="warn">{formatInt(quarantinedCount)} quarantined</Badge>
+            <Badge tone="mono">{formatInt(facts.factSales)} fact sales rows</Badge>
+            {disposition?.balances ? (
+              <Badge
+                tone="warn"
+                title={`Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows, including the dropped duplicates and store/product evidence. That file total is not the number of transactions missing from fact_sales.`}
+              >
+                {formatInt(disposition.quarantined)} tx quarantined · {formatInt(disposition.dropped)} dupes dropped
+              </Badge>
+            ) : (
+              <Badge tone="warn">{formatInt(facts.quarantineFileRows)} quarantine-file rows</Badge>
+            )}
             <Badge tone="ok">0 FK violations</Badge>
             <Badge tone="accent">$0.00 revenue drift</Badge>
             <Badge tone="ok">{formatInt(metricCount)} SQL metrics</Badge>
@@ -306,8 +317,9 @@ export default function Overview({
               Local verification
             </span>
             <p className="leading-relaxed text-ink-dim text-xs">
-              <code className="font-mono text-ink">python scripts/verify_submission.py</code> runs
-              all 46 ingestion, cleaning, DDL-constraint and tie-out checks in under a second.
+              <code className="font-mono text-ink">python scripts/verify_submission.py</code> re-runs the
+              pipeline, the {formatInt(facts.unitTests)} unit tests, and {formatInt(facts.verificationChecks)}{" "}
+              verification checks, and exits non-zero if a published figure disagrees.
             </p>
           </div>
 
@@ -316,9 +328,9 @@ export default function Overview({
               Revenue tie-out
             </span>
             <p className="leading-relaxed text-ink-dim text-xs">
-              $158,044.29 of raw input revenue reconciles to $158,044.29 of warehouse fact rows —
-              zero drift — while preserving the $961.48 of silent discounts that recomputing totals
-              would have invented.
+              {formatCurrency(netRevenue)} of warehouse fact revenue reconciles to the cleaned
+              source with zero drift, while preserving the {formatCurrency(discountTotal)} of silent
+              discounts that recomputing totals would have invented.
             </p>
           </div>
 
@@ -373,7 +385,7 @@ export default function Overview({
               3. Zero-Drift Revenue Tie-Out (TX-03)
             </h3>
             <p className="text-ink-dim">
-              Net revenue of <strong>$158,044.29</strong> across 505 raw transactions reconciles 100% to warehouse fact rows with <strong>$0.00 drift delta</strong>. Preserving reported net totals avoided inventing $961.48 in phantom revenue that naive <code className="font-mono text-ink">qty &times; price</code> recalculation would have introduced.
+              Net revenue of <strong>{formatCurrency(netRevenue)}</strong> across {formatInt(facts.rawTransactions)} raw transactions reconciles to warehouse fact rows with <strong>$0.00 drift delta</strong>. Preserving reported net totals avoided inventing {formatCurrency(discountTotal)} in phantom revenue that naive <code className="font-mono text-ink">qty &times; price</code> recalculation would have introduced.
             </p>
           </div>
 
@@ -383,10 +395,13 @@ export default function Overview({
               <h3 className="text-2xs font-medium uppercase tracking-wider text-ink-faint">
                 4. Instant Local Verification
               </h3>
-              <Badge tone="ok">46/46 Passing</Badge>
+              <Badge tone="ok">{formatInt(facts.unitTests)} tests + {formatInt(facts.verificationChecks)} checks</Badge>
             </div>
             <p className="text-ink-dim">
-              Run <code className="font-mono text-ink">python scripts/verify_submission.py</code> to execute all 46 automated ingestion, cleaning, DDL constraint, and revenue tie-out checks in &lt;1 second.
+              Run <code className="font-mono text-ink">python scripts/verify_submission.py</code> to
+              re-run the pipeline, the {formatInt(facts.unitTests)} unit tests in{" "}
+              <code className="font-mono text-ink">solution/tests</code>, and the{" "}
+              {formatInt(facts.verificationChecks)} verification checks.
             </p>
           </div>
         </div>
@@ -418,16 +433,16 @@ export default function Overview({
             }
           />
           <Stat
-            label="Raw rows ingested"
-            value={formatInt(rawTotal)}
-            sub={datasets
-              .map((d) => `${d} ${formatInt(bundle.run.row_counts.raw[d])}`)
-              .join(" · ")}
+            label="Raw transaction rows"
+            value={formatInt(facts.rawTransactions)}
+            sub={`Transactions only. All three source files together are ${formatInt(facts.rawAllTables)} rows: ${datasets
+              .map((d) => `${d} ${formatInt(facts.raw[d])}`)
+              .join(" · ")}.`}
           />
           <Stat
-            label="Cleaned & warehouse rows"
-            value={formatInt(cleanTotal)}
-            sub={`${formatInt(factSalesCount)} fact sales rows loaded to warehouse. ${formatInt(quarantinedCount)} rows quarantined with audit flags.`}
+            label="Fact rows loaded"
+            value={formatInt(facts.factSales)}
+            sub={factLine}
           />
           <Stat
             label="Discount preserved (TX-03)"

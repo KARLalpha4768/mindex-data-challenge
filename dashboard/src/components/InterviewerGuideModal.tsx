@@ -2,14 +2,20 @@
 
 import React from "react";
 import { Badge, CopyButton } from "@/components/ui";
+import { formatCurrency, formatInt } from "@/lib/format";
+import { buildHeadlineFacts } from "@/lib/headlineFacts";
+import type { Bundle } from "@/lib/types";
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
+  bundle: Bundle;
 }
 
-export default function InterviewerGuideModal({ isOpen, onClose }: Props) {
+export default function InterviewerGuideModal({ isOpen, onClose, bundle }: Props) {
   if (!isOpen) return null;
+  const facts = buildHeadlineFacts(bundle);
+  const disposition = facts.disposition;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
@@ -51,10 +57,14 @@ export default function InterviewerGuideModal({ isOpen, onClose }: Props) {
             <span className="font-mono text-2xs font-medium uppercase tracking-wider text-ink-faint">
               Local verification command
             </span>
-            <Badge tone="ok">46/46 Checks Passing</Badge>
+            <Badge tone="ok">
+              {formatInt(facts.unitTests)} tests + {formatInt(facts.verificationChecks)} checks
+            </Badge>
           </div>
           <p className="text-xs text-ink-dim">
-            Run this single command in your terminal to verify all 46 automated ingestion, cleaning, DDL constraint, and revenue tie-out checks in &lt;1 second:
+            One command re-runs the pipeline, the {formatInt(facts.unitTests)} unit tests in{" "}
+            <code className="font-mono">solution/tests</code>, and {formatInt(facts.verificationChecks)}{" "}
+            verification checks. It exits non-zero if a published figure disagrees with that run.
           </p>
           <div className="flex items-center justify-between rounded bg-[#0b0d11] p-2.5 font-mono text-xs text-accent">
             <code>python scripts/verify_submission.py</code>
@@ -73,7 +83,11 @@ export default function InterviewerGuideModal({ isOpen, onClose }: Props) {
             <div className="rounded-lg border border-line bg-raised p-3.5 space-y-1.5">
               <div className="font-medium text-ink">1. Zero-loss revenue tie-out</div>
               <p className="text-ink-dim leading-relaxed">
-                Net revenue of <strong>$158,044.29</strong> across 505 raw transactions reconciles 100% to the warehouse (474 kept + 16 quarantined + 15 dropped = 505). Preserving reported totals avoided inventing $961.48 in revenue. <strong>$0.00 drift delta.</strong>
+                Net revenue of <strong>{formatCurrency(facts.netRevenue)}</strong> across {formatInt(facts.rawTransactions)} raw transactions reconciles to the warehouse
+                {disposition?.balances
+                  ? ` (${formatInt(disposition.kept)} kept + ${formatInt(disposition.quarantined)} quarantined + ${formatInt(disposition.dropped)} dropped = ${formatInt(disposition.raw)})`
+                  : ""}
+                . Preserving reported totals avoided inventing {formatCurrency(facts.discountTotal)} in revenue. <strong>$0.00 drift delta.</strong>
               </p>
             </div>
 
@@ -113,7 +127,7 @@ export default function InterviewerGuideModal({ isOpen, onClose }: Props) {
             <div className="rounded-lg border border-line bg-raised p-3.5 space-y-1.5">
               <div className="font-medium text-ink">6. Adversarial self-audit</div>
               <p className="text-ink-dim leading-relaxed">
-                Authored <code className="font-mono">VERIFICATION_REPORT.md</code> detailing mutation-tested edge cases. 46 verification checks and 87 unit tests enforced continuously via GitHub Actions CI.
+                {formatInt(facts.unitTests)} unit tests in <code className="font-mono">solution/tests</code> plus {formatInt(facts.verificationChecks)} verification checks in <code className="font-mono">scripts/verify_submission.py</code>. The two counts are not the same suite.
               </p>
             </div>
           </div>

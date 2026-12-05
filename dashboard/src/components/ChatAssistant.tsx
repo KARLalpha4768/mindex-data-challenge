@@ -77,11 +77,13 @@ import {
   type ViewContext,
 } from "@/lib/chatContract";
 import { VIEWS } from "@/lib/config";
-import { auditAnswer, indexBundleNumbers } from "@/lib/numericAudit";
+import { formatCurrency, formatInt } from "@/lib/format";
+import { buildHeadlineFacts, scriptedAnswerIndex } from "@/lib/headlineFacts";
+import { auditAnswer } from "@/lib/numericAudit";
+import { resolveOfflineAnswer } from "@/lib/offlineIntents";
 import {
   INTERVIEW_QUESTIONS,
   buildScriptedAnswers,
-  findScriptedAnswer,
   pagePromptsFor,
   rankQuestionsForView,
   resolveInterviewAnswer,
@@ -545,6 +547,55 @@ const PANEL_HEIGHTS: ReadonlyArray<{
 
 type PromptTab = "page" | "ranked" | "presets" | "none";
 
+/** Opening card. Figures come from the bundle, not from a string typed once. */
+function welcomeMessage(bundle: Bundle): Message {
+  const facts = buildHeadlineFacts(bundle);
+  const disposition = facts.disposition;
+  const warehouse = facts.warehouse;
+  const transactionLine = disposition?.balances
+    ? `${formatInt(disposition.raw)} raw transaction rows → ${formatInt(disposition.kept)} fact rows. ${formatInt(disposition.quarantined)} quarantined and excluded, ${formatInt(disposition.dropped)} exact duplicates dropped.`
+    : `${formatInt(facts.rawTransactions)} raw transaction rows → ${formatInt(facts.factSales)} fact rows.`;
+  const fileLine =
+    facts.quarantineFileRows === null
+      ? ""
+      : ` Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows, including evidence copies; that is not a second count of missing sales.`;
+
+  return {
+    id: "init",
+    source: "system",
+    text:
+      "Welcome to Pipeline Copilot.\n\n" +
+      "You can switch any answer between Plain English and Staff Data Architect using the toggle on the answer card.\n\n" +
+      "All answers are grounded on the audited pipeline bundle " +
+      `(${formatCurrency(facts.netRevenue)} net revenue, ${formatInt(facts.defectClasses)} defect classes, ` +
+      `${formatInt(warehouse.fk_violations ?? 0)} foreign-key violations).`,
+    plainEnglishText:
+      "Welcome to Pipeline Copilot.\n\n" +
+      `${transactionLine}${fileLine}\n` +
+      `Net revenue ${formatCurrency(facts.netRevenue)}, with ${formatCurrency(facts.discountTotal)} of silent discounts preserved rather than recomputed.\n` +
+      `${formatInt(facts.defectClassesMatched)}/${formatInt(facts.defectClasses)} defect classes detected with counts matching the catalog.\n\n` +
+      "Ask about row counts, defects, duplicates and quarantine, how the pipeline is tested, the architecture, or what you would do with more time.",
+    architectText:
+      "Welcome to Pipeline Copilot.\n\n" +
+      "Star schema on this run: " +
+      `dim_date ${formatInt(warehouse.dim_date)}, dim_store ${formatInt(warehouse.dim_store)}, ` +
+      `dim_product ${formatInt(warehouse.dim_product)}, dim_customer ${formatInt(warehouse.dim_customer)}, ` +
+      `fact_sales ${formatInt(warehouse.fact_sales)}. ` +
+      `Foreign-key violations ${formatInt(warehouse.fk_violations ?? 0)}. ` +
+      `Revenue tie-out ${formatInt(warehouse.revenue_tie_out_cents ?? 0)} cents.\n` +
+      `${transactionLine}${fileLine}\n` +
+      `Gross list ${formatCurrency(facts.grossListValue)} − discounts ${formatCurrency(facts.discountTotal)} + returns ${formatCurrency(facts.returnsValue)} = net ${formatCurrency(facts.netRevenue)}.\n` +
+      `Tests: ${formatInt(facts.unitTests)} unit tests in solution/tests, plus ${formatInt(facts.verificationChecks)} checks in scripts/verify_submission.py.`,
+    plainEnglishTalkingPoints: [
+      "Plain English is the default. Toggle any answer for the technical version.",
+    ],
+    talkingPoints: [
+      "Staff Architect mode names the schema, the SQL, and the file the decision lives in.",
+    ],
+    timestamp: now(),
+  };
+}
+
 export default function ChatAssistant({
   bundle,
   defects,
@@ -661,7 +712,7 @@ export default function ChatAssistant({
    * in the bundle" and that is what the badge says. Built once per bundle
    * identity — i.e. once — because it walks a megabyte of JSON.
    */
-  const bundleNumbers = React.useMemo(() => indexBundleNumbers(bundle), [bundle]);
+  const bundleNumbers = React.useMemo(() => scriptedAnswerIndex(bundle), [bundle]);
 
   /** Defect codes that actually exist, so a deep link can never point nowhere. */
   const knownCodes = React.useMemo(
@@ -748,44 +799,7 @@ export default function ChatAssistant({
     [viewContext],
   );
 
-  const [messages, setMessages] = React.useState<Message[]>(() => [
-    {
-      id: "init",
-      source: "system",
-      text:
-        "Welcome to Pipeline Copilot.\n\n" +
-        "You can switch any answer below between Plain English and Staff Data Architect using the toggle directly on the answer card.\n\n" +
-        "• 👔 Plain English / Executive: Simple, jargon-free business explanations, financial impact, and revenue protections.\n" +
-        "• 🛠️ Staff Data Architect: Deep technical specs, SQL constraints, SQLite star schema details, and lineage tracing.\n\n" +
-        "All answers are grounded on the audited pipeline bundle ($158,044.29 net revenue, 17 defect classes, zero FK violations).",
-      plainEnglishText:
-        "Welcome to Pipeline Copilot (Executive View).\n\n" +
-        "This assistant provides plain English insights into your retail data pipeline:\n" +
-        "• Net Sales Revenue: $158,044.29 accurately verified with $0.00 discrepancy\n" +
-        "• Promotional Discounts: $1,104.05 protected across 20 promotional orders\n" +
-        "• Clean Transactions: 474 valid sales loaded from 505 raw entries\n" +
-        "• Quarantined Records: 31 invalid or future-dated rows safely isolated\n" +
-        "• Quality Coverage: All 17 defect classes resolved\n\n" +
-        "Use the toggle buttons directly on any answer card to switch between Plain English and Staff Architect views.",
-      architectText:
-        "Welcome to Pipeline Copilot (Staff Data Architect View).\n\n" +
-        "Pipeline Architecture & Ingest Specifications:\n" +
-        "• Warehouse Model: Star Schema (dim_date [365], dim_store [8], dim_product [14], dim_customer [20], fact_sales [474])\n" +
-        "• Relational Constraints: FK enforcement active, 0 orphaned surrogate keys, 0 NULL customer references\n" +
-        "• Ingest Engine: Python 3.11 + SQLite 3 / DuckDB in-memory analytical warehouse\n" +
-        "• Defect Coverage: 17/17 catalog classes resolved via 3-stage deterministic survivorship\n" +
-        "• Revenue Reconciliation: Gross List ($170,816.34) - Discount ($1,104.05) + Returns (-$11,668.00) = Net Revenue ($158,044.29) with $0.00 tie-out delta.",
-      plainEnglishTalkingPoints: [
-        "Plain English mode active: explanations are tailored for business and non-technical stakeholders.",
-        "Toggle any answer at any time to inspect deep technical architecture details.",
-      ],
-      talkingPoints: [
-        "Staff Architect mode active: full schema, SQL, and line-level code annotations exposed.",
-        "Toggle any answer at any time for high-level executive summaries.",
-      ],
-      timestamp: now(),
-    },
-  ]);
+  const [messages, setMessages] = React.useState<Message[]>(() => [welcomeMessage(bundle)]);
 
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -866,7 +880,12 @@ export default function ChatAssistant({
       // verifier itself: a warning on a scripted answer means either a
       // hand-typed figure crept back into `presets.ts` or the checker is wrong.
       const audit = auditAnswer(
-        [answer.answer, ...(answer.talkingPoints ?? [])].join("\n"),
+        [
+          answer.answer,
+          answer.plainEnglishAnswer ?? "",
+          ...(answer.talkingPoints ?? []),
+          ...(answer.plainEnglishTalkingPoints ?? []),
+        ].join("\n"),
         bundleNumbers,
       );
 
@@ -940,7 +959,8 @@ export default function ChatAssistant({
     if (!question || isSending) return;
     // The offline matcher is told the page too, so a failed API call degrades to
     // an answer about what is on screen rather than to the run summary.
-    const fallback = () => offlineAnswer ?? findScriptedAnswer(scripted, question, offlineView);
+    const fallback = () =>
+      offlineAnswer ?? resolveOfflineAnswer(bundle, scripted, question, offlineView);
 
     const history = buildHistory();
 

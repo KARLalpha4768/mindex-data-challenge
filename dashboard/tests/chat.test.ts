@@ -49,6 +49,8 @@ import {
   indexBundleNumbers,
   indexNumbers,
 } from "../src/lib/numericAudit";
+import { buildHeadlineFacts, scriptedAnswerIndex } from "../src/lib/headlineFacts";
+import { resolveOfflineAnswer } from "../src/lib/offlineIntents";
 import {
   INTERVIEW_QUESTIONS,
   PAGE_PROMPTS,
@@ -437,6 +439,120 @@ async function main(): Promise<void> {
   check(
     "offline search falls back to the run summary, never to silence",
     findScriptedAnswer(answers, "zzzzz qqqqq").label === "Run summary",
+  );
+
+  /* ── 3b. Interview questions the keyword matcher used to miss ──────────── */
+
+  section("offline interview intents");
+
+  const headlines = buildHeadlineFacts(bundle);
+  check("raw transactions are 505", headlines.rawTransactions === 505, String(headlines.rawTransactions));
+  check("fact rows are 474", headlines.factSales === 474, String(headlines.factSales));
+  check(
+    "transaction budget balances 474 + 16 + 15",
+    headlines.disposition?.balances === true &&
+      headlines.disposition.kept === 474 &&
+      headlines.disposition.quarantined === 16 &&
+      headlines.disposition.dropped === 15 &&
+      headlines.disposition.notInFact === 31,
+    JSON.stringify(headlines.disposition),
+  );
+  check(
+    "quarantine-file rows are 38, with 7 evidence rows besides the transaction disposition",
+    headlines.quarantineFileRows === 38 && headlines.otherQuarantineFileRows === 7,
+    `${headlines.quarantineFileRows} / ${headlines.otherQuarantineFileRows}`,
+  );
+  check(
+    "all-tables raw is 553 and cleaned-tables sum is 519",
+    headlines.rawAllTables === 553 && headlines.cleanedAllTables === 519,
+    `${headlines.rawAllTables} / ${headlines.cleanedAllTables}`,
+  );
+  check("unit tests and verification checks", headlines.unitTests === 87 && headlines.verificationChecks === 47);
+
+  const asked = (question: string) => resolveOfflineAnswer(bundle, answers, question, null);
+  const intentCases: Array<[string, string, string[]]> = [
+    [
+      "How many raw records were there and how many survived cleaning?",
+      "Row budget",
+      ["505", "474", "16", "15"],
+    ],
+    ["How is the pipeline tested?", "How the pipeline is tested", ["87", "47", "pytest"]],
+    [
+      "Why this architecture and how would it scale on Databricks?",
+      "Architecture and scale",
+      ["Databricks", "SQLite", "Spark"],
+    ],
+    ["What would you do differently with more time?", "With more time", ["Type-2", "promotion"]],
+    ["What kinds of data quality defects did you find?", "Defect classes", ["17", "ST-02", "TX-03"]],
+    ["What defects did you find?", "Defect classes", ["17"]],
+    ["How are duplicates and quarantined rows handled?", "Duplicates and quarantine", ["TX-09", "ST-02", "PR-02"]],
+    ["How do I run the pipeline?", "How to run it", ["verify_submission.py", "87", "47"]],
+  ];
+  for (const [question, label, needles] of intentCases) {
+    const hit = asked(question);
+    const shown = `${hit.plainEnglishAnswer ?? ""}\n${hit.answer}`;
+    check(`"${question}" → ${label}`, hit.label === label, hit.label);
+    check(
+      `"${question}" mentions ${needles.join(", ")}`,
+      needles.every((needle) => shown.includes(needle)),
+      needles.filter((needle) => !shown.includes(needle)).join(", ") || shown.slice(0, 180),
+    );
+  }
+
+  const shortForms: Array<[string, string]> = [
+    ["How is it tested?", "How the pipeline is tested"],
+    ["What defects?", "Defect classes"],
+    ["Duplicates/quarantine?", "Duplicates and quarantine"],
+    ["More time?", "With more time"],
+    ["Why this architecture and how would it scale on Databricks?", "Architecture and scale"],
+  ];
+  for (const [question, label] of shortForms) {
+    check(`short form "${question}" → ${label}`, asked(question).label === label, asked(question).label);
+  }
+
+  const weather = asked("What is the weather in Rochester today?");
+  check("weather question is refused", weather.label === "Outside this pipeline", weather.label);
+  check(
+    "weather question does not answer with the Rochester store",
+    !/Downtown Rochester|survivorship|ST-02/.test(weather.plainEnglishAnswer ?? ""),
+  );
+  check(
+    "refusal offers a way back in",
+    (weather.plainEnglishAnswer ?? "").includes("How is the pipeline tested?"),
+  );
+
+  check(
+    "a named defect code still wins over the interview router",
+    asked("How is TX-06 tested?").defectCode === "TX-06",
+  );
+  check(
+    "explain this on an open dossier still resolves that dossier",
+    resolveOfflineAnswer(bundle, answers, "explain this", { view: "defects", defect: "TX-06" }).defectCode ===
+      "TX-06",
+  );
+  check(
+    "gibberish is a refusal, not a guessed dossier",
+    asked("zzzzz qqqqq").label === "Outside this pipeline",
+  );
+
+  const intentIndex = scriptedAnswerIndex(bundle);
+  const intentQuestions = intentCases.map(([question]) => question).concat(["What is the weather in Rochester today?"]);
+  const intentWarnings = intentQuestions.flatMap((question) => {
+    const hit = asked(question);
+    const result = auditAnswer(
+      [hit.answer, hit.plainEnglishAnswer ?? "", ...hit.talkingPoints, ...(hit.plainEnglishTalkingPoints ?? [])].join(
+        "\n",
+      ),
+      intentIndex,
+    );
+    return result.verdict === "warn"
+      ? [`${hit.label}: ${result.figures.filter((f) => f.verdict === "unverified").map((f) => f.text).join(", ")}`]
+      : [];
+  });
+  check(
+    "interview answers quote only figures the bundle or the verified test counts contain",
+    intentWarnings.length === 0,
+    intentWarnings.join(" | "),
   );
 
   /* ── 4. Route handler — status probe ────────────────────────────────────── */

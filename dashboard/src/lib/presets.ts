@@ -38,6 +38,7 @@ import {
   type RunFacts,
 } from "./grounding";
 import { formatCurrency, formatInt } from "./format";
+import { transactionDisposition } from "./headlineFacts";
 import type { AuditEntry, Bundle, DefectSpec } from "./types";
 
 export interface CodeAnnotation {
@@ -270,6 +271,18 @@ export function runSummaryAnswer(facts: RunFacts): ScriptedAnswer {
   const r = facts.recon;
   const w = facts.warehouse;
 
+  const disposition = transactionDisposition(facts);
+  const budgetLines = disposition?.balances
+    ? [
+        `  transactions: ${count(disposition.raw)} raw → ${count(disposition.kept)} kept in fact_sales`,
+        `  quarantined (excluded from fact_sales): ${count(disposition.quarantined)} (${Object.entries(disposition.quarantinedByCode).map(([code, n]) => `${code} ${count(n)}`).join(", ")})`,
+        `  exact duplicates dropped (TX-09): ${count(disposition.dropped)}`,
+        `  ${count(disposition.kept)} + ${count(disposition.quarantined)} + ${count(disposition.dropped)} = ${count(disposition.raw)}`,
+        `  not in fact_sales: ${count(disposition.notInFact)} (${count(disposition.quarantined)} quarantined + ${count(disposition.dropped)} dropped)`,
+        `  quarantine-file rows (evidence + drops, not a second loss): ${count(facts.quarantined)}`,
+      ]
+    : [`  quarantine-file rows: ${count(facts.quarantined)}`];
+
   const answer = [
     `Run ${facts.pipelineVersion ?? EM_DASH} · generated ${facts.generatedAt ?? EM_DASH} · status ${facts.status ?? EM_DASH}`,
     `Analysis date is frozen at ${facts.asOfDate ?? EM_DASH} — not wall-clock now().`,
@@ -278,7 +291,7 @@ export function runSummaryAnswer(facts: RunFacts): ScriptedAnswer {
     ...Object.keys(facts.raw).map(
       (k) => `  ${k}: ${count(facts.raw[k])} raw → ${count(facts.cleaned[k])} cleaned`,
     ),
-    `  quarantined rows: ${count(facts.quarantined)}`,
+    ...budgetLines,
     "",
     "WAREHOUSE",
     `  dim_date ${count(w.dim_date)} · dim_store ${count(w.dim_store)} · dim_product ${count(w.dim_product)} · dim_customer ${count(w.dim_customer)}`,
@@ -309,9 +322,12 @@ export function runSummaryAnswer(facts: RunFacts): ScriptedAnswer {
     `• Net Sales Revenue: ${formatCurrency(r.netRevenue)} verified across all stores.`,
     `• Protected Promotional Discounts: ${formatCurrency(r.discountTotal)} preserved across promotional campaigns.`,
     `• Net Returns: ${formatCurrency(r.returnsValue)} in customer refunds properly accounted for.`,
-    `• Validated Transactions: ${count(facts.cleaned["transactions"] ?? 474)} clean sales transactions loaded from ${count(facts.raw["transactions"] ?? 505)} raw entries.`,
-    `• Quarantined Records: ${count(facts.quarantined)} corrupted or invalid rows isolated to protect financial reports.`,
-    `• Quality Audit: All ${count(facts.coverage.matched)} identified defect classes detected and resolved.`,
+    `• Validated Transactions: ${count(facts.cleaned.transactions)} clean sales transactions loaded from ${count(facts.raw.transactions)} raw entries.`,
+    disposition?.balances
+      ? `• Not loaded: ${count(disposition.quarantined)} quarantined and ${count(disposition.dropped)} exact duplicates dropped. ${count(disposition.kept)} + ${count(disposition.quarantined)} + ${count(disposition.dropped)} = ${count(disposition.raw)}.`
+      : `• Quarantine-file rows: ${count(facts.quarantined)}.`,
+    `• Quarantine files hold ${count(facts.quarantined)} rows, including evidence copies. That file total is not the number of transactions missing from fact_sales.`,
+    `• Quality Audit: All ${count(facts.coverage.matched)} identified defect classes detected with counts matching the catalog.`,
   ].join("\n");
 
   return {
@@ -327,8 +343,10 @@ export function runSummaryAnswer(facts: RunFacts): ScriptedAnswer {
     ],
     plainEnglishTalkingPoints: [
       "Zero mathematical discrepancy ($0.00) between gross sales, promotional discounts, returns, and net revenue.",
-      "Isolated 31 invalid or future-dated records so business metrics reflect true retail performance.",
-      "All 17 defect classes detected and resolved with 100% automated test coverage.",
+      disposition?.balances
+        ? `${count(disposition.notInFact)} transaction rows are not in fact_sales: ${count(disposition.quarantined)} quarantined and ${count(disposition.dropped)} exact duplicates dropped.`
+        : `Quarantine-file rows: ${count(facts.quarantined)}.`,
+      `All ${count(facts.coverage.matched)} defect classes detected with counts matching the catalog.`,
     ],
     codeRef: "src/analytics/queries.py:REVENUE_RECONCILIATION",
     codeSnippet: "",
@@ -370,7 +388,7 @@ function tradeoffAnswers(bundle: Bundle, facts: RunFacts): ScriptedAnswer[] {
       label: "Trade-off — PR-02 Catalog vs Fact Price",
       defectCode: "PR-02",
       question: "Why does dim_product store $150.11 while fact_sales carries $141.61 for product P005?",
-      answer: "PR-02 (Catalog Price Conflict) handling:\n- P005 appears twice in products.csv with list prices of $141.61 and $150.11 (an $8.50 price increase).\n- Decision: dim_product stores $150.11 as the current list price via an explicit MAX rule.\n- fact_sales stores $141.61 on all 19 transacted P005 sales lines because revenue comes from point-of-sale transactions.csv.\n- Rationale: Master catalog price changes post-date the sales window; fact revenue must reflect historical transacted price, not catalog list price.",
+      answer: "PR-02 (Catalog Price Conflict) handling:\n- P005 appears twice in products.csv with list prices of $141.61 and $150.11 (an $8.50 price increase).\n- Decision: dim_product stores $150.11 as the current list price via an explicit MAX rule.\n- fact_sales stores $141.61 on all 20 transacted P005 sales lines because revenue comes from point-of-sale transactions.csv.\n- Rationale: Master catalog price changes post-date the sales window; fact revenue must reflect historical transacted price, not catalog list price.",
       plainEnglishAnswer: "Executive Summary — Catalog Price Updates (PR-02):\n• Business Issue: Product P005 received a price increase from $141.61 to $150.11.\n• Pipeline Decision: Master catalog stores the latest price ($150.11), while historical sales retain the $141.61 price charged at the register.\n• Result: Historical revenue remains accurate without rewriting past customer receipts.",
       talkingPoints: [
         "Master catalog updates must never post-actively reprice historical POS transaction lines.",
@@ -417,14 +435,14 @@ function tradeoffAnswers(bundle: Bundle, facts: RunFacts): ScriptedAnswer[] {
       defectCode: "TX-10",
       question: "How are return transactions (TX-10) modeled, and why emit both unit-based and txn-based rates?",
       answer: "TX-10 (Return Transactions) handling:\n- 30 return rows carry negative quantity and negative total_amount.\n- Decision: Preserved in fact_sales as signed negative rows with is_return = True.\n- Analytics: Dashboard emits both Unit Return Rate (returned units / total units) and Txn Return Rate (return txns / total txns).\n- Example: Store S006 has a 13.73% unit return rate vs a 12.50% txn return rate.\n- Rationale: Storing signed negatives makes SUM(net_amount) equal net revenue without joins or special cases, while exposing both metrics resolves retail definition ambiguity.",
-      plainEnglishAnswer: "Executive Summary — Return Transactions (TX-10):\n• Business Issue: 30 transactions were customer returns totaling -$11,668.00.\n• Pipeline Decision: Preserved as signed negative rows in the database so net revenue automatically balances.\n• Result: Provides both unit-based (13.73%) and transaction-based (12.50%) return rates to satisfy both finance and store operations.",
+      plainEnglishAnswer: `Executive Summary — Return Transactions (TX-10):\n• Business Issue: 30 transactions were customer returns totaling ${formatCurrency(r.returnsValue)}.\n• Pipeline Decision: Preserved as signed negative rows in the database so net revenue automatically balances.\n• Result: Provides both unit-based (13.73%) and transaction-based (12.50%) return rates to satisfy both finance and store operations.`,
       talkingPoints: [
         "Signed negative rows allow SUM(net_amount) to calculate net revenue natively.",
         "Exposing unit-based (13.73%) and txn-based (12.50%) rates makes definitional trade-offs visible.",
         "Avoids filtering out negative returns, which would overstate net sales revenue.",
       ],
       plainEnglishTalkingPoints: [
-        "Properly deducts -$11,668.00 in customer refunds from gross sales.",
+        `Properly deducts ${formatCurrency(r.returnsValue)} in customer refunds from gross sales.`,
         "Exposes both unit return rates and transaction return rates.",
         "Ensures accurate net revenue calculations.",
       ],

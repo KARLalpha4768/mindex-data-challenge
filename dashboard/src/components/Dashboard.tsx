@@ -384,8 +384,13 @@ export default function Dashboard({
               <Badge tone="mono" title="Frozen analysis date used by every time-relative metric">
                 as_of {bundle.run.as_of_date}
               </Badge>
-              <Badge tone="mono" title="Pipeline execution speed">
-                ~0.18s ETL run
+              <Badge
+                tone="mono"
+                title="Duration recorded on the pipeline run that produced this bundle"
+              >
+                {bundle.run.duration_seconds == null
+                  ? "pipeline run"
+                  : `${Number(bundle.run.duration_seconds).toFixed(2)}s pipeline run`}
               </Badge>
               {mismatches.length === 0 ? (
                 <Badge tone="ok">{defects.length}/{defects.length} defect classes reconciled</Badge>
@@ -548,7 +553,7 @@ export default function Dashboard({
         />
       )}
 
-      <InterviewerGuideModal isOpen={showGuide} onClose={() => setShowGuide(false)} />
+      <InterviewerGuideModal isOpen={showGuide} onClose={() => setShowGuide(false)} bundle={bundle} />
 
       <CommandPalette
         isOpen={showCommandPalette}

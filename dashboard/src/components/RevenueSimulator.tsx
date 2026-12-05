@@ -1,69 +1,78 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Badge, Stat } from "@/components/ui";
+import { Badge } from "@/components/ui";
 import { formatCurrency, formatInt } from "@/lib/format";
+import type { HeadlineFacts } from "@/lib/headlineFacts";
 
-export default function RevenueSimulator() {
+export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
   // Simulator State Levers
   const [recomputePricing, setRecomputePricing] = useState(false); // TX-03
   const [dropReturns, setDropReturns] = useState(false); // TX-10
   const [bypassFkQuarantine, setBypassFkQuarantine] = useState(false); // TX-04, TX-05
   const [bypassDataQuarantine, setBypassDataQuarantine] = useState(false); // TX-07, TX-08
 
-  // Base constants
-  const BASELINE_REVENUE = 158044.29;
-  const TX03_DISCOUNT_IMPACT = 961.48; // 20 discount transactions
-  const TX10_RETURNS_IMPACT = 9952.03; // 30 return transactions
-  const BASELINE_FACT_ROWS = 474;
-  const BASELINE_QUARANTINE_ROWS = 16;
-  const BASELINE_DROPPED_ROWS = 15;
+  // Baselines from the same bundle the rest of the page renders. The toggles
+  // below are counterfactuals on top of those figures, not a second ledger.
+  const baselineRevenue = facts.netRevenue ?? 0;
+  const discountImpact = facts.discountTotal ?? 0;
+  const returnsImpact = Math.abs(facts.returnsValue ?? 0);
+  const baselineFactRows = facts.disposition?.kept ?? facts.factSales;
+  const baselineQuarantineRows = facts.disposition?.quarantined ?? 0;
+  const baselineDroppedRows = facts.disposition?.dropped ?? 0;
+  const returnRows = facts.detected["TX-10"] ?? 0;
+  const storeOrphans = facts.detected["TX-04"] ?? 0;
+  const productOrphans = facts.detected["TX-05"] ?? 0;
+  const fkOrphans = storeOrphans + productOrphans;
+  const zeroQuantityRows = facts.detected["TX-07"] ?? 0;
+  const futureDatedRows = facts.detected["TX-08"] ?? 0;
+  const dataQuarantineRows = zeroQuantityRows + futureDatedRows;
 
   // Derived Simulated Values
   const simulated = useMemo(() => {
-    let revenue = BASELINE_REVENUE;
-    let factRows = BASELINE_FACT_ROWS;
+    let revenue = baselineRevenue;
+    let factRows = baselineFactRows;
     let fkViolations = 0;
-    let quarantineRows = BASELINE_QUARANTINE_ROWS;
-    let dataQualityAlerts: string[] = [];
+    let quarantineRows = baselineQuarantineRows;
+    const dataQualityAlerts: string[] = [];
 
     // 1. Pricing Policy (TX-03)
     if (recomputePricing) {
-      revenue += TX03_DISCOUNT_IMPACT;
+      revenue += discountImpact;
       dataQualityAlerts.push(
-        "Invented +$961.48 in fictitious revenue by ignoring unstated trade discounts."
+        `Invented ${formatCurrency(discountImpact)} in fictitious revenue by ignoring unstated trade discounts.`
       );
     }
 
     // 2. Returns Policy (TX-10)
     if (dropReturns) {
-      revenue += TX10_RETURNS_IMPACT;
-      factRows -= 30; // 30 return rows dropped
+      revenue += returnsImpact;
+      factRows -= returnRows;
       dataQualityAlerts.push(
-        "Overstated revenue by +$9,952.03 by dropping 30 legitimate product returns."
+        `Overstated revenue by ${formatCurrency(returnsImpact)} by dropping ${formatInt(returnRows)} legitimate product returns.`
       );
     }
 
     // 3. FK Quarantine Policy (TX-04, TX-05)
     if (bypassFkQuarantine) {
-      fkViolations += 8; // 5 store orphans + 3 product orphans
-      factRows += 8;
-      quarantineRows -= 8;
+      fkViolations += fkOrphans;
+      factRows += fkOrphans;
+      quarantineRows -= fkOrphans;
       dataQualityAlerts.push(
-        "Injected 8 Foreign Key violations into fact_sales (5 orphaned stores, 3 orphaned products)."
+        `Injected ${formatInt(fkOrphans)} foreign-key violations into fact_sales (${formatInt(storeOrphans)} orphaned stores, ${formatInt(productOrphans)} orphaned products).`
       );
     }
 
     // 4. Data Quarantine Policy (TX-07, TX-08)
     if (bypassDataQuarantine) {
-      factRows += 8; // 5 zero-quantity + 3 future-dated
-      quarantineRows -= 8;
+      factRows += dataQuarantineRows;
+      quarantineRows -= dataQuarantineRows;
       dataQualityAlerts.push(
-        "Ingested 5 zero-quantity transactions and 3 post-dated temporal leakage rows."
+        `Ingested ${formatInt(zeroQuantityRows)} zero-quantity transactions and ${formatInt(futureDatedRows)} post-dated rows.`
       );
     }
 
-    const revenueDelta = revenue - BASELINE_REVENUE;
+    const revenueDelta = revenue - baselineRevenue;
     const isBaseline =
       !recomputePricing && !dropReturns && !bypassFkQuarantine && !bypassDataQuarantine;
 
@@ -76,7 +85,24 @@ export default function RevenueSimulator() {
       dataQualityAlerts,
       isBaseline,
     };
-  }, [recomputePricing, dropReturns, bypassFkQuarantine, bypassDataQuarantine]);
+  }, [
+    baselineRevenue,
+    discountImpact,
+    returnsImpact,
+    baselineFactRows,
+    baselineQuarantineRows,
+    returnRows,
+    fkOrphans,
+    storeOrphans,
+    productOrphans,
+    dataQuarantineRows,
+    zeroQuantityRows,
+    futureDatedRows,
+    recomputePricing,
+    dropReturns,
+    bypassFkQuarantine,
+    bypassDataQuarantine,
+  ]);
 
   const handleReset = () => {
     setRecomputePricing(false);
@@ -141,7 +167,7 @@ export default function RevenueSimulator() {
           </div>
           <div className="text-2xs text-ink-dim flex items-center justify-between pt-1">
             <span>Ground Truth:</span>
-            <span className="font-mono font-medium text-ink">$158,044.29</span>
+            <span className="font-mono font-medium text-ink">{formatCurrency(baselineRevenue)}</span>
           </div>
         </div>
 
@@ -174,12 +200,12 @@ export default function RevenueSimulator() {
           </span>
           <div className="flex items-baseline gap-2">
             <span className="text-xl font-bold text-ink">{simulated.factRows}</span>
-            <span className="text-2xs text-ink-faint">/ 505 raw</span>
+            <span className="text-2xs text-ink-faint">/ {formatInt(facts.rawTransactions)} raw</span>
           </div>
           <div className="text-2xs text-ink-dim flex items-center justify-between pt-1">
             <span>Quarantined / Dropped:</span>
             <span className="font-mono text-ink">
-              {simulated.quarantineRows} / {BASELINE_DROPPED_ROWS}
+              {simulated.quarantineRows} / {baselineDroppedRows}
             </span>
           </div>
         </div>
@@ -398,8 +424,9 @@ export default function RevenueSimulator() {
                 Production-Ready Financial Integrity Confirmed
               </div>
               <p className="text-2xs text-ink-dim mt-0.5">
-                All 505 transactions strictly accounted for: 474 fact sales + 16 quarantined + 15
-                dropped duplicate rows. Zero revenue drift, zero FK violations.
+                All {formatInt(facts.rawTransactions)} transactions strictly accounted for:{" "}
+                {formatInt(baselineFactRows)} fact sales + {formatInt(baselineQuarantineRows)} quarantined +{" "}
+                {formatInt(baselineDroppedRows)} dropped duplicate rows. Zero revenue drift, zero FK violations.
               </p>
             </div>
           </div>
