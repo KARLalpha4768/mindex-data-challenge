@@ -4,8 +4,43 @@ import React from "react";
 
 import { Badge, SectionHeader, SeverityBadge } from "@/components/ui";
 import { formatInt } from "@/lib/format";
-import { LINEAGE_STAGES } from "@/lib/lineage";
+import { buildHeadlineFacts, type HeadlineFacts } from "@/lib/headlineFacts";
+import { LINEAGE_STAGES, type LineageStage } from "@/lib/lineage";
 import type { Bundle, DefectView } from "@/lib/types";
+
+/**
+ * Stage in/out labels. The static copy in lineage.ts hardcodes the row counts;
+ * the bundle is what this run actually produced, so the three cleaning stages
+ * take their counts from there. The header used to read `row_counts.clean`,
+ * a key the pipeline does not write (`cleaned`), and rendered 0 fact rows.
+ */
+function stageFlow(stage: LineageStage, facts: HeadlineFacts): { input: string; output: string } {
+  const n = (value: number | undefined) => formatInt(value);
+  switch (stage.id) {
+    case "clean-stores":
+      return {
+        input: `raw stores (${n(facts.raw.stores)} rows)`,
+        output: `clean stores (${n(facts.cleaned.stores)} rows)`,
+      };
+    case "clean-products":
+      return {
+        input: `raw products (${n(facts.raw.products)} rows)`,
+        output: `clean products (${n(facts.cleaned.products)} rows)`,
+      };
+    case "clean-transactions":
+      return {
+        input: `raw transactions (${n(facts.rawTransactions)} rows)`,
+        output: `clean transactions (${n(facts.cleanedTransactions)} rows) + quarantine files`,
+      };
+    case "warehouse":
+      return {
+        input: stage.input,
+        output: `${stage.output} · fact_sales (${n(facts.factSales)} rows)`,
+      };
+    default:
+      return { input: stage.input, output: stage.output };
+  }
+}
 
 /**
  * Lineage — raw CSV to analytics, stage by stage.
@@ -33,6 +68,7 @@ export default function Lineage({
     () => new Map(defects.map((d) => [d.code, d])),
     [defects],
   );
+  const facts = React.useMemo(() => buildHeadlineFacts(bundle), [bundle]);
 
   // Self-check: codes present in the catalog that no lineage stage claims.
   const owned = new Set(LINEAGE_STAGES.flatMap((s) => s.codes));
@@ -45,8 +81,7 @@ export default function Lineage({
         subtitle="Raw CSV → profile → clean → star schema → analytics. Each stage lists the defect codes it owns; select a stage to open the Defect Explorer filtered to exactly those codes."
         right={
           <span className="font-mono text-xs text-ink-dim">
-            {formatInt(bundle.run.row_counts.raw?.transactions ?? 0)} raw →{" "}
-            {formatInt(bundle.run.row_counts.clean?.transactions ?? 0)} fact rows
+            {formatInt(facts.rawTransactions)} transaction rows → {formatInt(facts.factSales)} fact rows
           </span>
         }
       />
@@ -121,11 +156,11 @@ export default function Lineage({
                 <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-2xs">
                   <div className="flex gap-2">
                     <dt className="uppercase tracking-wider text-ink-faint">in</dt>
-                    <dd className="font-mono text-ink-dim">{stage.input}</dd>
+                    <dd className="font-mono text-ink-dim">{stageFlow(stage, facts).input}</dd>
                   </div>
                   <div className="flex gap-2">
                     <dt className="uppercase tracking-wider text-ink-faint">out</dt>
-                    <dd className="font-mono text-ink-dim">{stage.output}</dd>
+                    <dd className="font-mono text-ink-dim">{stageFlow(stage, facts).output}</dd>
                   </div>
                 </dl>
 

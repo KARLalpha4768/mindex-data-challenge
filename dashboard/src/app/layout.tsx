@@ -19,6 +19,9 @@ export const metadata: Metadata = {
     description:
       "Verified Python ETL & SQLite Star Schema data warehouse: 17/17 defect classes reconciled with $0.00 revenue drift.",
   },
+  icons: {
+    icon: "/favicon.ico",
+  },
 };
 
 export const viewport: Viewport = {
