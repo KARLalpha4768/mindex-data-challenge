@@ -18,6 +18,7 @@ import {
 
 import { EmptyState } from "@/components/ui";
 import { CHART_COLORS, RETURN_RATE_ALERT_THRESHOLD } from "@/lib/config";
+import type { PartialMonth } from "@/lib/publishedMetrics";
 import type { MetricRow } from "@/lib/types";
 
 /**
@@ -89,7 +90,13 @@ function ChartFrame({
  * their base — a category going 100 -> 200 and one going 10,000 -> 20,000 draw
  * the identical line — and the percentages are already in the table beneath.
  */
-export function MomGrowthChart({ rows }: { rows: MetricRow[] }) {
+export function MomGrowthChart({
+  rows,
+  partialMonth = null,
+}: {
+  rows: MetricRow[];
+  partialMonth?: PartialMonth | null;
+}) {
   const mounted = useMounted();
 
   const { data, categories } = React.useMemo(() => {
@@ -116,7 +123,14 @@ export function MomGrowthChart({ rows }: { rows: MetricRow[] }) {
   return (
     <ChartFrame
       title="Net revenue by category, by month"
-      note="Absolute revenue, not growth percentage — the percentages are in the table below and hide their base. The final month (2026-06) contains only 2 days of data (as-of date 2026-06-02); its revenue drop is a partial-month window artefact, not a trend."
+      note={
+        "Absolute revenue, not growth percentage — the percentages are in the table below and hide their base." +
+        (partialMonth
+          ? ` ${partialMonth.yearMonth} has ${partialMonth.daysWithData} transacting ${
+              partialMonth.daysWithData === 1 ? "date" : "dates"
+            } in this extract, so its drop is a partial-month artefact, not a trend.`
+          : "")
+      }
       height={280}
     >
       {mounted ? (
@@ -224,7 +238,7 @@ export function ReturnRateChart({
   return (
     <ChartFrame
       title="Return rate by store (unit-based)"
-      note={`SUM(returned units) / SUM(sold units) per store, sorted descending. The dashed line is the ${(RETURN_RATE_ALERT_THRESHOLD * 100).toFixed(0)}% alert threshold from src/config.py; ${breaches} store(s) exceed it.`}
+      note={`Returned units / (sold + returned units) per store, sorted descending. The dashed line is the ${(RETURN_RATE_ALERT_THRESHOLD * 100).toFixed(0)}% alert threshold from src/config.py; ${breaches} store(s) exceed it.`}
       height={300}
     >
       {mounted ? (
@@ -253,7 +267,7 @@ export function ReturnRateChart({
               strokeDasharray="4 4"
               label={{
                 value: `alert ${(RETURN_RATE_ALERT_THRESHOLD * 100).toFixed(0)}%`,
-                position: "right",
+                position: "insideTopRight",
                 fill: CHART_COLORS.alert,
                 fontSize: 10,
               }}

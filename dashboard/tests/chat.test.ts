@@ -468,7 +468,16 @@ async function main(): Promise<void> {
     headlines.rawAllTables === 553 && headlines.cleanedAllTables === 519,
     `${headlines.rawAllTables} / ${headlines.cleanedAllTables}`,
   );
-  check("unit tests and verification checks", headlines.unitTests === 87 && headlines.verificationChecks === 47);
+  check("unit tests and verification checks", headlines.unitTests === 88 && headlines.verificationChecks === 47);
+  {
+    const inventoryPath = path.join(dataDir, "test_inventory.json");
+    const collected = (JSON.parse(fs.readFileSync(inventoryPath, "utf8")) as { collected?: number }).collected;
+    check(
+      "the unit-test count is the committed pytest collection, not a second number",
+      headlines.unitTests === collected,
+      `${headlines.unitTests} / ${collected}`,
+    );
+  }
 
   const asked = (question: string) => resolveOfflineAnswer(bundle, answers, question, null);
   const intentCases: Array<[string, string, string[]]> = [
@@ -477,7 +486,7 @@ async function main(): Promise<void> {
       "Row budget",
       ["505", "474", "16", "15"],
     ],
-    ["How is the pipeline tested?", "How the pipeline is tested", ["87", "47", "pytest"]],
+    ["How is the pipeline tested?", "How the pipeline is tested", ["88", "47", "pytest"]],
     [
       "Why this architecture and how would it scale on Databricks?",
       "Architecture and scale",
@@ -487,7 +496,7 @@ async function main(): Promise<void> {
     ["What kinds of data quality defects did you find?", "Defect classes", ["17", "ST-02", "TX-03"]],
     ["What defects did you find?", "Defect classes", ["17"]],
     ["How are duplicates and quarantined rows handled?", "Duplicates and quarantine", ["TX-09", "ST-02", "PR-02"]],
-    ["How do I run the pipeline?", "How to run it", ["verify_submission.py", "87", "47"]],
+    ["How do I run the pipeline?", "How to run it", ["verify_submission.py", "88", "47"]],
   ];
   for (const [question, label, needles] of intentCases) {
     const hit = asked(question);
@@ -562,7 +571,7 @@ async function main(): Promise<void> {
     ["How many raw records were there and how many survived cleaning?", "notes:row-budget", ["505", "474", "553", "519"]],
     ["What kinds of data quality defects did you find?", "notes:defects", ["ST-01", "TX-10", "17"]],
     ["How are duplicates and quarantined rows handled?", "notes:duplicates", ["TX-09", "ST-02", "PR-02", "38"]],
-    ["How is the pipeline tested?", "notes:testing", ["87 unit tests", "47 verification checks", "pytest"]],
+    ["How is the pipeline tested?", "notes:testing", ["88 unit tests", "47 verification checks", "pytest"]],
     ["Why this architecture and how would it scale on Databricks?", "notes:architecture", ["Databricks", "Delta", "SQLite"]],
     ["What would you do differently with more time?", "notes:more-time", ["Type-2", "promotion"]],
     ["How do I run the pipeline?", "notes:how-to-run", ["python scripts/verify_submission.py", "python -m src.pipeline"]],
@@ -623,7 +632,7 @@ async function main(): Promise<void> {
   check(
     "a question asked from the Validation page carries the test counts that page shows",
     Boolean(validationNotes?.ids.includes("notes:testing")) &&
-      Boolean(validationNotes?.text.includes("87 unit tests")),
+      Boolean(validationNotes?.text.includes("88 unit tests")),
     validationNotes?.ids.join(","),
   );
   const overviewNotes = submissionNotes(bundle, "Explain what this Overview page is showing me.", "overview");
@@ -652,7 +661,7 @@ async function main(): Promise<void> {
     post({ question: "How is the pipeline tested?" }),
     makeDeps({
       captured: notesCaptured,
-      respond: () => geminiOk("The suite is 87 unit tests and 47 verification checks."),
+      respond: () => geminiOk("The suite is 88 unit tests and 47 verification checks."),
     }),
   );
   const notesBody = (await notesRes.json()) as ChatResponse;
@@ -660,7 +669,7 @@ async function main(): Promise<void> {
   const notesPrompt = JSON.stringify(notesCall.body.contents);
   check(
     "the live prompt carries the testing notes",
-    notesPrompt.includes("SUBMISSION NOTES") && notesPrompt.includes("87 unit tests"),
+    notesPrompt.includes("SUBMISSION NOTES") && notesPrompt.includes("88 unit tests"),
   );
   check(
     "the notes come after the bundle excerpts and before the question",
@@ -673,7 +682,7 @@ async function main(): Promise<void> {
     notesBody.ok === true ? notesBody.context.includedIds.join(",") : "not ok",
   );
   check(
-    "87 and 47 in a live answer pass the numeric audit",
+    "88 and 47 in a live answer pass the numeric audit",
     notesBody.ok === true && notesBody.audit?.verdict === "pass",
     notesBody.ok === true ? JSON.stringify(notesBody.audit?.verdict) : "not ok",
   );

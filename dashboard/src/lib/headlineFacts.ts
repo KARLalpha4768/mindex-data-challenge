@@ -5,7 +5,7 @@
  * below is read out of it. Two counts are not pipeline output — they are
  * repository facts, verified by running the commands the UI names:
  *
- *   python -m pytest solution/tests -q     → 87 passed
+ *   python -m pytest solution/tests -q     → 88 passed
  *   python scripts/verify_submission.py    → "47 of 47 checks passed"
  *
  * The previous "46/46" label undercounted by one (the check that the
@@ -20,8 +20,11 @@ import type { Bundle, WarehouseCounts } from "./types";
 /**
  * `solution/tests`, counted by pytest on this revision.
  * Not a pipeline row count — the bundle does not carry a test report.
+ * `tests/chat.test.ts` fails if this drifts from the committed collection
+ * inventory (`public/data/test_inventory.json`), which the Python suite in
+ * turn checks against a fresh `pytest --collect-only`.
  */
-export const UNIT_TESTS_PASSED = 87;
+export const UNIT_TESTS_PASSED = 88;
 
 /**
  * Checks printed by `scripts/verify_submission.py` ("47 of 47 checks passed").
@@ -190,7 +193,7 @@ export function buildHeadlineFacts(bundle: Bundle): HeadlineFacts {
  *
  * The bundle index covers pipeline figures. The two repository counts are
  * appended from the same constants the Validation page renders, so an answer
- * that quotes "87 unit tests" or "47 verification checks" is checked against
+ * that quotes "88 unit tests" or "47 verification checks" is checked against
  * that page rather than against a second, hand-typed copy.
  */
 export function scriptedAnswerIndex(bundle: Bundle): NumberIndex {

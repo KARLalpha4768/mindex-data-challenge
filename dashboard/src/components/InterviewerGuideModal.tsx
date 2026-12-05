@@ -127,7 +127,7 @@ export default function InterviewerGuideModal({ isOpen, onClose, bundle }: Props
             <div className="rounded-lg border border-line bg-raised p-3.5 space-y-1.5">
               <div className="font-medium text-ink">6. Adversarial self-audit</div>
               <p className="text-ink-dim leading-relaxed">
-                {formatInt(facts.unitTests)} unit tests in <code className="font-mono">solution/tests</code> plus {formatInt(facts.verificationChecks)} verification checks in <code className="font-mono">scripts/verify_submission.py</code>. The two counts are not the same suite.
+                {formatInt(facts.unitTests)} unit tests in <code className="font-mono">solution/tests</code> plus {formatInt(facts.verificationChecks)} verification checks in <code className="font-mono">scripts/verify_submission.py</code>. The two counts are not the same suite. Both run in GitHub Actions; the validation page lists what was collected and does not badge it passed.
               </p>
             </div>
           </div>
