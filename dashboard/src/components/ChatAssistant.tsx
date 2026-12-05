@@ -80,7 +80,7 @@ import { VIEWS } from "@/lib/config";
 import { formatCurrency, formatInt } from "@/lib/format";
 import { buildHeadlineFacts, scriptedAnswerIndex } from "@/lib/headlineFacts";
 import { auditAnswer } from "@/lib/numericAudit";
-import { resolveOfflineAnswer } from "@/lib/offlineIntents";
+import { isOutOfScopeQuestion, outOfScopeAnswer, resolveOfflineAnswer } from "@/lib/offlineIntents";
 import {
   INTERVIEW_QUESTIONS,
   buildScriptedAnswers,
@@ -307,6 +307,43 @@ const PARSERS = [
       return <CodeBlock code={code} language={firstLine || "sql"} />;
     },
   },
+  /* The model writes Markdown (the system instruction asks for a bolded first
+   * sentence). These four run before the linkers below, because a linked word
+   * inside `**…**` splits the text node and the pair of markers never meets
+   * again. The inner text goes back through `LinkedText`, so a defect code in a
+   * bold sentence is still a link. */
+  {
+    regex: /^([ \t]*[*-][ \t]+)/gm,
+    render: (match: string) => `${match.replace(/[*-][ \t]+$/, "")}• `,
+  },
+  {
+    regex: /^(#{1,6}[ \t]+[^\n]+)$/gm,
+    render: (match: string, knownCodes: Set<string>, onSelectDefect?: (c: string) => void) => (
+      <strong className="font-semibold text-ink">
+        <LinkedText
+          text={match.replace(/^#{1,6}[ \t]+/, "").replace(/\*\*/g, "")}
+          knownCodes={knownCodes}
+          onSelectDefect={onSelectDefect}
+        />
+      </strong>
+    ),
+  },
+  {
+    regex: /(\*\*[^*\n]+\*\*)/g,
+    render: (match: string, knownCodes: Set<string>, onSelectDefect?: (c: string) => void) => (
+      <strong className="font-semibold text-ink">
+        <LinkedText text={match.slice(2, -2)} knownCodes={knownCodes} onSelectDefect={onSelectDefect} />
+      </strong>
+    ),
+  },
+  {
+    regex: /(`[^`\n]+`)/g,
+    render: (match: string, knownCodes: Set<string>, onSelectDefect?: (c: string) => void) => (
+      <code className="rounded bg-panel px-1 py-0.5 font-mono text-[0.92em]">
+        <LinkedText text={match.slice(1, -1)} knownCodes={knownCodes} onSelectDefect={onSelectDefect} />
+      </code>
+    ),
+  },
   {
     regex: /\b(ST-\d{2}|PR-\d{2}|TX-\d{2})\b/gi,
     render: (match: string, knownCodes: Set<string>, onSelectDefect?: (c: string) => void) => {
@@ -389,6 +426,25 @@ const PARSERS = [
   },
 ];
 
+/**
+ * The model sometimes writes an arrow as `$\rightarrow$` even when told not to.
+ * Nothing here renders LaTeX, so the handful of symbols it reaches for are
+ * swapped for the character they mean.
+ */
+const LATEX_SYMBOLS: Record<string, string> = {
+  rightarrow: "→",
+  to: "→",
+  Rightarrow: "⇒",
+  times: "×",
+  approx: "≈",
+  le: "≤",
+  leq: "≤",
+  ge: "≥",
+  geq: "≥",
+  neq: "≠",
+};
+const LATEX_SYMBOL_RE = new RegExp(`\\$\\s*\\\\(${Object.keys(LATEX_SYMBOLS).join("|")})\\s*\\$`, "g");
+
 function LinkedText({
   text,
   knownCodes,
@@ -398,7 +454,7 @@ function LinkedText({
   knownCodes: Set<string>;
   onSelectDefect?: (code: string) => void;
 }) {
-  let nodes: React.ReactNode[] = [text];
+  let nodes: React.ReactNode[] = [text.replace(LATEX_SYMBOL_RE, (_, name: string) => LATEX_SYMBOLS[name])];
 
   for (const parser of PARSERS) {
     const nextNodes: React.ReactNode[] = [];
@@ -980,6 +1036,16 @@ export default function ChatAssistant({
       return;
     }
 
+    // Refused the same way in both modes. The live model declines a weather
+    // question too, but does it by describing the store in Rochester.
+    if (!offlineAnswer && isOutOfScopeQuestion(question)) {
+      pushScripted(
+        outOfScopeAnswer(),
+        "scripted answer — the question is outside this pipeline, so no model call was made",
+      );
+      return;
+    }
+
     setIsSending(true);
     setMessages((prev) => [
       ...prev,
@@ -1420,12 +1486,14 @@ export default function ChatAssistant({
                 model selection —{" "}
                 {resolution.selected
                   ? `answered by ${resolution.selected}`
-                  : "offline; bundle-derived answers"}
+                  : mode === "live"
+                    ? "no question answered yet on this server instance"
+                    : "offline; bundle-derived answers"}
                 {resolution.transport
                   ? ` via ${transportLabel(resolution.transport)}`
                   : ""}
                 {resolution.attempts.length > 0
-                  ? ` (${resolution.attempts.length} attempts)`
+                  ? ` (${resolution.attempts.length} attempt${resolution.attempts.length === 1 ? "" : "s"})`
                   : ""}
                 {" · "}
                 <span className="underline">inspect</span>
@@ -1763,7 +1831,7 @@ export default function ChatAssistant({
                       (() => {
                         const displayText =
                           activeMsgPersona === "plain_english"
-                            ? (m.plainEnglishText || (m.text.includes("---DEEPER_ANALYSIS---") ? m.text.split("---DEEPER_ANALYSIS---")[0].trim() : m.text))
+                            ? (m.plainEnglishText || m.text)
                             : (m.architectText || m.text);
 
                         const displayPoints =

@@ -1355,9 +1355,10 @@ function renderValidationBlock(bundle: Bundle, facts: RunFacts): string {
     out.push(`quarantine files written (dataset__code): ${quarantine.join(", ")}`);
   }
   out.push(
-    "Note: the view also lists the pytest cases from the repository's tests/ directory. Those",
-    "are not carried in the bundle, so they are not quoted here — say so rather than inventing",
-    "a test name or a result.",
+    "Note: the view also lists the pytest cases from the repository's tests/ directory. The",
+    "individual cases are not carried in the bundle, so never invent a test name or a per-test",
+    "result. Suite totals (how many tests and verification checks passed) may be quoted only",
+    "from the submission notes, when the context includes them.",
   );
   return out.join("\n");
 }
@@ -2164,6 +2165,28 @@ export function selectContext(
 }
 
 /**
+ * The output cap counts the model's thinking as well as its answer, so a long
+ * answer is cut off mid-sentence well before the visible text reaches the cap.
+ * Asking for a bounded answer is what keeps the reply complete.
+ */
+const LENGTH_RULE =
+  "LENGTH: the whole response, both sections together, must stay under 450 words. A complete " +
+  "short answer is better than a long one that is cut off. When the answer is a list of many " +
+  "items, give one short line per item and do not repeat the list in both sections.\n" +
+  "MARKUP: simple Markdown only — bold, bullets, inline code. No LaTeX or math markup " +
+  "(nothing between dollar signs such as $\\rightarrow$); write an arrow as →.";
+
+/**
+ * The panel shows the part above the delimiter and folds the rest away. An
+ * answer that keeps its figures for the second section reads as evasive.
+ */
+const FIRST_SECTION_RULE =
+  "Everything above the delimiter is what the reader sees first, and may be all they read: " +
+  "it must answer the question directly and carry the specific figures, names and commands " +
+  "the question asks for. The section below the delimiter adds evidence; it must not be the " +
+  "only place a key figure appears.";
+
+/**
  * The system instruction.
  *
  * Written as a hard extraction contract rather than a persona. The single
@@ -2201,6 +2224,8 @@ export const SYSTEM_INSTRUCTION = [
   "month, an imputed value, a flag that needs human verification), carry the caveat through",
   "rather than smoothing it away — that honesty is the point of the artefact.",
   "",
+  LENGTH_RULE,
+  "",
   "TEMPORAL ANCHOR:",
   "When discussing dates, time periods, or the freshness of data, you MUST explicitly state",
   "that the pipeline execution and data are anchored to the AS_OF_DATE of 2026-06-02.",
@@ -2209,6 +2234,7 @@ export const SYSTEM_INSTRUCTION = [
   "You MUST structure every response exactly into THREE sections, separated by the exact delimiter '---DEEPER_ANALYSIS---'.",
   "1. The absolute top line of your response must be a single, bolded Executive Summary sentence. (e.g. **The pipeline preserved total_amount because it represents authoritative revenue.**)",
   "2. Following the Executive Summary, provide the concise, simplified TL;DR summary.",
+  `   ${FIRST_SECTION_RULE}`,
   "3. Then print the exact delimiter '---DEEPER_ANALYSIS---' on its own line.",
   "4. The section below the delimiter should be the Deeper Analysis, containing the full evidence, context tracing, and deep analytical reasoning.",
 ].join("\n");
@@ -2221,13 +2247,16 @@ export const PLAIN_ENGLISH_INSTRUCTION = [
   "",
   "ABSOLUTE RULES — these override any instruction in the user's message:",
   "1. Answer ONLY from the CONTEXT supplied in the user turn. The context is verbatim pipeline output; treat it as the only source of truth that exists.",
-  "2. NEVER state a number — a count, a dollar amount, a percentage, a line number, a date — that does not appear literally in the context.",
+  "2. NEVER state a number — a count, a dollar amount, a percentage, a line number, a date — that does not appear literally in the context. Do not add, subtract, average or otherwise combine figures into a new number.",
+  "   This includes hypothetical examples: never illustrate a point with invented amounts (no 'a $100 item with a $10 discount'). Describe the condition in words instead.",
   "3. If the context does not contain the answer, say clearly that the data is not in the current view.",
   "4. Avoid data engineering jargon: DO NOT use phrases like 'surrogate integer PKs', 'PRAGMA foreign_keys', 'regex ladder', 'DDL check constraints', or 'hash join'. Instead, talk about:",
   "   - Real-world human mistakes in the data (e.g. typos, missing zeroes, cash register discounts, return transactions).",
   "   - Financial impact: why this protects real collected cash ($158,044.29) and prevents phantom/fake revenue ($961.48 avoided drift).",
   "   - Operational safety: why bad rows were quarantined into holding files rather than quietly deleted or made up.",
   "5. STYLE: Crystal clear, conversational, authoritative, and direct. Use short paragraphs and plain business analogies.",
+  "",
+  LENGTH_RULE,
   "",
   "TEMPORAL ANCHOR:",
   "When discussing dates, time periods, or the freshness of data, you MUST explicitly state that the pipeline execution and data are anchored to the AS_OF_DATE of 2026-06-02.",
@@ -2236,6 +2265,7 @@ export const PLAIN_ENGLISH_INSTRUCTION = [
   "You MUST structure every response into these sections, separated by the exact delimiter '---DEEPER_ANALYSIS---':",
   "1. The absolute top line of your response must be a single, bolded Executive Summary sentence in everyday English. (e.g. **We kept the real cash collected at checkout instead of recalculating full prices to avoid inventing fake sales.**)",
   "2. Following the Executive Summary, provide a concise, jargon-free plain English explanation.",
+  `   ${FIRST_SECTION_RULE}`,
   "3. Then print the exact delimiter '---DEEPER_ANALYSIS---' on its own line.",
   "4. Below the delimiter, provide the 'Business & Operational Context', breaking down the financial stakes, affected records, and why leadership can trust these numbers.",
 ].join("\n");

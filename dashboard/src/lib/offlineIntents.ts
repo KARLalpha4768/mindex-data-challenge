@@ -399,7 +399,7 @@ function howToRunAnswer(h: HeadlineFacts): ScriptedAnswer {
   });
 }
 
-function outOfScopeAnswer(): ScriptedAnswer {
+export function outOfScopeAnswer(): ScriptedAnswer {
   const suggestions = SUGGESTED_QUESTIONS.map((q) => `• ${q}`).join("\n");
   const text = [
     `I can only answer questions about this data pipeline — the defects, the row counts, the warehouse, the tests, and how the design would scale.`,
@@ -413,7 +413,7 @@ function outOfScopeAnswer(): ScriptedAnswer {
     question: "What is outside the scope of this assistant?",
     answer: text,
     plainEnglishAnswer: text,
-    talkingPoints: [...SUGGESTED_QUESTIONS],
+    talkingPoints: [],
     codeRef: "",
     keywords: ["out of scope"],
   });
@@ -439,6 +439,122 @@ function answerFor(id: IntentId, bundle: Bundle): ScriptedAnswer {
     case "out-of-scope":
       return outOfScopeAnswer();
   }
+}
+
+/**
+ * True for a question that is plainly about something else (weather, jokes).
+ *
+ * Narrower than the offline refusal on purpose. Offline, a question with no
+ * pipeline vocabulary is refused because there is nothing to match it to. With
+ * a live model, "why?" or "tell me more" is a follow-up the conversation
+ * history can answer, so only the explicit off-topic list short-circuits.
+ */
+export function isOutOfScopeQuestion(question: string): boolean {
+  return !CODE_RE.test(question) && isOffTopic(question);
+}
+
+export interface SubmissionNotes {
+  /** Block ids, reported to the client beside the bundle blocks it retrieved. */
+  ids: string[];
+  text: string;
+}
+
+const INTENTS_CARRYING_ROW_BUDGET: ReadonlySet<IntentId> = new Set(["row-budget", "duplicates"]);
+
+/** The Validation & Tests page's id in `config.ts:VIEWS`. */
+const VALIDATION_VIEW = "tests";
+
+/**
+ * Detected counts summed per dataset, in catalog order.
+ * Null when any class has no audit record, so a partial sum is never printed.
+ */
+function detectedByDataset(bundle: Bundle): { parts: string[]; total: number } | null {
+  const auditByCode = new Map(auditRecords(bundle).map((record) => [record.code, record]));
+  const byDataset = new Map<string, number>();
+  for (const spec of catalogEntries(bundle)) {
+    const detected = auditByCode.get(spec.code)?.detected_count;
+    if (typeof detected !== "number" || !Number.isFinite(detected)) return null;
+    byDataset.set(spec.dataset, (byDataset.get(spec.dataset) ?? 0) + detected);
+  }
+  if (byDataset.size === 0) return null;
+  const parts = [...byDataset.entries()].map(([dataset, n]) => `${dataset} ${count(n)}`);
+  const total = [...byDataset.values()].reduce((sum, n) => sum + n, 0);
+  return { parts, total };
+}
+
+/**
+ * What the live model is given in addition to the bundle excerpts.
+ *
+ * The bundle is pipeline output. It has no test report, no run instructions
+ * and no design rationale, so a model held to "answer only from the context"
+ * correctly says it cannot answer "how is the pipeline tested?". These notes
+ * are the same text the offline assistant answers with, so the two modes are
+ * grounded on one set of facts.
+ *
+ * The transaction row budget is always included. Without it the only
+ * quarantine figure in the context is the quarantine-file row count, and the
+ * model reports that as transactions missing from fact_sales.
+ */
+export function submissionNotes(
+  bundle: Bundle,
+  question: string,
+  view: string | null = null,
+): SubmissionNotes | null {
+  const facts = buildHeadlineFacts(bundle);
+  const classified = classify(question);
+  // The Validation page shows the unit-test and verification-check counts, so a
+  // question asked from it ("what does this page prove?") needs them too.
+  const fromView: IntentId | null = view === VALIDATION_VIEW ? "testing" : null;
+  const intent = classified === "out-of-scope" ? null : (classified ?? fromView);
+
+  const ids: string[] = [];
+  const sections: string[] = [];
+
+  const budget = facts.disposition?.balances ? dispositionText(facts, facts.disposition) : "";
+  if (budget && !(intent && INTENTS_CARRYING_ROW_BUDGET.has(intent))) {
+    ids.push("notes:row-budget");
+    sections.push(`### Transaction row budget\n${budget}`);
+  }
+  if (budget) {
+    sections.push(
+      `### How to state row counts\n` +
+        `Lead with transaction rows: ${count(facts.rawTransactions)} raw transaction rows in, ` +
+        `${count(facts.factSales)} fact rows out. That is the headline the dashboard shows. ` +
+        `Stores and products are separate files; give them separately. ` +
+        `All three files together are ${count(facts.rawAllTables)} raw rows and ` +
+        `${count(facts.cleanedAllTables)} cleaned rows. If you quote those two totals, say they ` +
+        `span all three files and never put them in the opening sentence.`,
+    );
+  }
+
+  if (intent === "defects") {
+    const totals = detectedByDataset(bundle);
+    if (totals) {
+      sections.push(
+        `### Detected counts by dataset\n` +
+          `${totals.parts.join(", ")}; ${count(totals.total)} in total. Quote these subtotals ` +
+          `as given rather than adding class counts yourself.`,
+      );
+    }
+  }
+
+  if (intent) {
+    const answer = answerFor(intent, bundle);
+    ids.push(`notes:${intent}`);
+    sections.push(`### ${answer.label}\n${answer.answer}`);
+  }
+
+  if (sections.length === 0) return null;
+
+  const header =
+    "## SUBMISSION NOTES (part of the CONTEXT; you may answer from them)\n" +
+    "Written from the repository's README, test suite and verification script, with the " +
+    "figures of this run. Unlike the excerpts above, these are not verbatim bundle output. " +
+    "When a question is answered by a section below, answer from that section and keep its " +
+    "figures and labels exactly. Dollar amounts recorded against individual defect classes " +
+    "have no published combined total: quote each on its own and do not add them together.";
+
+  return { ids, text: `${header}\n\n${sections.join("\n\n")}` };
 }
 
 /**
