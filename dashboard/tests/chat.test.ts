@@ -35,6 +35,7 @@ import {
   VIEW_FOCUS_BOOST,
   VIEW_GROUNDING,
   VIEW_SELECTED_DEFECT_PRIORITY,
+  auditRecords,
   buildRunFacts,
   extractDefectCodes,
   matchAliases,
@@ -50,7 +51,7 @@ import {
   indexNumbers,
 } from "../src/lib/numericAudit";
 import { buildHeadlineFacts, scriptedAnswerIndex } from "../src/lib/headlineFacts";
-import { resolveOfflineAnswer } from "../src/lib/offlineIntents";
+import { isOutOfScopeQuestion, resolveOfflineAnswer, submissionNotes } from "../src/lib/offlineIntents";
 import {
   INTERVIEW_QUESTIONS,
   PAGE_PROMPTS,
@@ -555,6 +556,159 @@ async function main(): Promise<void> {
     intentWarnings.join(" | "),
   );
 
+  section("submission notes for the live model");
+
+  const noteCases: Array<[string, string, string[]]> = [
+    ["How many raw records were there and how many survived cleaning?", "notes:row-budget", ["505", "474", "553", "519"]],
+    ["What kinds of data quality defects did you find?", "notes:defects", ["ST-01", "TX-10", "17"]],
+    ["How are duplicates and quarantined rows handled?", "notes:duplicates", ["TX-09", "ST-02", "PR-02", "38"]],
+    ["How is the pipeline tested?", "notes:testing", ["87 unit tests", "47 verification checks", "pytest"]],
+    ["Why this architecture and how would it scale on Databricks?", "notes:architecture", ["Databricks", "Delta", "SQLite"]],
+    ["What would you do differently with more time?", "notes:more-time", ["Type-2", "promotion"]],
+    ["How do I run the pipeline?", "notes:how-to-run", ["python scripts/verify_submission.py", "python -m src.pipeline"]],
+  ];
+  for (const [question, id, needles] of noteCases) {
+    const notes = submissionNotes(bundle, question);
+    check(`"${question}" carries ${id}`, Boolean(notes?.ids.includes(id)), notes?.ids.join(","));
+    check(
+      `"${question}" notes mention ${needles.join(", ")}`,
+      needles.every((needle) => notes?.text.includes(needle)),
+      needles.filter((needle) => !notes?.text.includes(needle)).join(", "),
+    );
+    check(
+      `"${question}" notes stay small`,
+      (notes?.text.length ?? 0) < 4_800,
+      String(notes?.text.length),
+    );
+  }
+
+  const plainNotes = submissionNotes(bundle, "What did the pipeline do about TX-03?");
+  check(
+    "every question carries the transaction row budget",
+    plainNotes?.ids.join(",") === "notes:row-budget" && plainNotes.text.includes("474 + 16 + 15 = 505"),
+    plainNotes?.ids.join(","),
+  );
+  check(
+    "the notes say the 38 is quarantine-file rows, not missing transactions",
+    Boolean(plainNotes?.text.includes("It is not 38 transactions missing from the fact table")),
+  );
+  check(
+    "the notes are labelled as not being bundle output",
+    Boolean(plainNotes?.text.includes("not verbatim bundle output")),
+  );
+
+  check(
+    "the notes tell the model to lead with transaction rows, not the all-files totals",
+    Boolean(plainNotes?.text.includes("Lead with transaction rows: 505 raw transaction rows in, 474 fact rows out")),
+  );
+
+  const defectNotes = submissionNotes(bundle, "What kinds of data quality defects did you find?");
+  const detectedSum = auditRecords(bundle).reduce((sum, record) => sum + (record.detected_count ?? 0), 0);
+  check(
+    "defect notes give per-dataset subtotals so the model does not add them itself",
+    Boolean(defectNotes?.text.includes("stores 4, products 8, transactions 166")) &&
+      Boolean(defectNotes?.text.includes(`${detectedSum} in total`)),
+    defectNotes?.text.match(/### Detected counts by dataset\n[^\n]*/)?.[0],
+  );
+  check(
+    "the refusal lists its suggested questions once, not again as talking points",
+    asked("What is the weather in Rochester today?").talkingPoints.length === 0,
+  );
+
+  const validationNotes = submissionNotes(
+    bundle,
+    "Explain what this validation page proves and what it does not prove.",
+    "tests",
+  );
+  check(
+    "a question asked from the Validation page carries the test counts that page shows",
+    Boolean(validationNotes?.ids.includes("notes:testing")) &&
+      Boolean(validationNotes?.text.includes("87 unit tests")),
+    validationNotes?.ids.join(","),
+  );
+  const overviewNotes = submissionNotes(bundle, "Explain what this Overview page is showing me.", "overview");
+  check(
+    "other pages do not pull in the testing notes",
+    overviewNotes?.ids.join(",") === "notes:row-budget",
+    overviewNotes?.ids.join(","),
+  );
+
+  const weatherNotes = submissionNotes(bundle, "What is the weather in Rochester today?");
+  check(
+    "an off-topic question gets no interview notes",
+    weatherNotes?.ids.join(",") === "notes:row-budget",
+    weatherNotes?.ids.join(","),
+  );
+  check("weather is out of scope", isOutOfScopeQuestion("What is the weather in Rochester today?"));
+  check("a follow-up is not out of scope", !isOutOfScopeQuestion("why?") && !isOutOfScopeQuestion("tell me more"));
+  check("a pipeline question is not out of scope", !isOutOfScopeQuestion("How is the pipeline tested?"));
+  check(
+    "a weather word beside a defect code is not out of scope",
+    !isOutOfScopeQuestion("Did the weather forecast affect TX-08?"),
+  );
+
+  const notesCaptured: Captured[] = [];
+  const notesRes = await handleChatPost(
+    post({ question: "How is the pipeline tested?" }),
+    makeDeps({
+      captured: notesCaptured,
+      respond: () => geminiOk("The suite is 87 unit tests and 47 verification checks."),
+    }),
+  );
+  const notesBody = (await notesRes.json()) as ChatResponse;
+  const notesCall = notesCaptured.find((c) => c.url.includes(":generateContent")) as Captured;
+  const notesPrompt = JSON.stringify(notesCall.body.contents);
+  check(
+    "the live prompt carries the testing notes",
+    notesPrompt.includes("SUBMISSION NOTES") && notesPrompt.includes("87 unit tests"),
+  );
+  check(
+    "the notes come after the bundle excerpts and before the question",
+    notesPrompt.indexOf("RUN FACTS") < notesPrompt.indexOf("SUBMISSION NOTES") &&
+      notesPrompt.indexOf("SUBMISSION NOTES") < notesPrompt.indexOf("QUESTION: How is the pipeline tested?"),
+  );
+  check(
+    "the response reports the notes it used",
+    notesBody.ok === true && notesBody.context.includedIds.includes("notes:testing"),
+    notesBody.ok === true ? notesBody.context.includedIds.join(",") : "not ok",
+  );
+  check(
+    "87 and 47 in a live answer pass the numeric audit",
+    notesBody.ok === true && notesBody.audit?.verdict === "pass",
+    notesBody.ok === true ? JSON.stringify(notesBody.audit?.verdict) : "not ok",
+  );
+
+  const cutRes = await handleChatPost(
+    post({ question: "What did the pipeline do about TX-03?" }),
+    makeDeps({
+      respond: () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: "The audit records 20 rows" }] }, finishReason: "MAX_TOKENS" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    }),
+  );
+  const cutBody = (await cutRes.json()) as ChatResponse;
+  check(
+    "a truncated answer still says it was truncated",
+    cutBody.ok === true && cutBody.answer.includes("[Answer truncated at the 3000-token output cap.]"),
+    cutBody.ok === true ? cutBody.answer : "not ok",
+  );
+  check(
+    "the truncation notice's own number is not reported as an unverified figure",
+    cutBody.ok === true &&
+      !(cutBody.audit?.figures ?? []).some((f) => f.text.includes("3000") && f.verdict === "unverified"),
+    cutBody.ok === true ? JSON.stringify(cutBody.audit?.figures) : "not ok",
+  );
+
+  // The cold-instance assertions in section 5 need the first request they
+  // make to be the first request this module has seen.
+  __resetModelResolution();
+
   /* ── 4. Route handler — status probe ────────────────────────────────────── */
 
   section("route handler: GET status");
@@ -623,7 +777,7 @@ async function main(): Promise<void> {
   );
   check(
     "max output tokens are capped",
-    (call.body.generationConfig as { maxOutputTokens?: number })?.maxOutputTokens === 1400,
+    (call.body.generationConfig as { maxOutputTokens?: number })?.maxOutputTokens === 3000,
   );
   check(
     "the prompt carries the retrieved context, not the whole bundle",
@@ -1887,7 +2041,7 @@ async function main(): Promise<void> {
     );
     check(
       "Interactions: max output tokens are capped in generation_config",
-      (call.body.generation_config as { max_output_tokens?: number })?.max_output_tokens === 1400,
+      (call.body.generation_config as { max_output_tokens?: number })?.max_output_tokens === 3000,
       JSON.stringify(call.body.generation_config),
     );
     /**

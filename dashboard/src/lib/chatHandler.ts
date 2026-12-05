@@ -127,8 +127,9 @@ import {
   type ModelAttempt,
   type ModelResolution,
 } from "./chatContract";
-import { getSystemInstruction, normaliseViewContext, selectContext } from "./grounding";
+import { estimateTokens, getSystemInstruction, normaliseViewContext, selectContext } from "./grounding";
 import { auditAgainstContext } from "./numericAudit";
+import { submissionNotes } from "./offlineIntents";
 import { clientKeyFrom, rateLimit } from "./rateLimit";
 import type { Bundle, CsvDiff } from "./types";
 
@@ -246,8 +247,17 @@ export const TRANSPORT_PREFERENCE: ChatTransport[] = [
 
 /** Per-IP request allowance and window. ~1 question every 15s sustained. */
 const RATE_LIMIT = { limit: 20, windowMs: 5 * 60 * 1000 };
-/** Upper bound on generated tokens — bounds the output half of the bill. */
-const MAX_OUTPUT_TOKENS = 1400;
+/**
+ * Upper bound on generated tokens — bounds the output half of the bill.
+ *
+ * The cap counts thinking as well as the visible answer. Measured against the
+ * live API, thinking alone took up to ~1,200 tokens on a 150-word answer, so
+ * the earlier 1,400 cut answers off mid-sentence. The system instruction asks
+ * for under 450 words (~600 tokens); with that in place the largest
+ * thinking-plus-answer total seen across the dashboard's own questions was
+ * 1,949. This cap is headroom above that, not the thing that ends the answer.
+ */
+const MAX_OUTPUT_TOKENS = 3000;
 /**
  * The WHOLE budget for one request's dealings with Google: discovery, every
  * candidate, and every retry between them. Not per-call. A serverless function
@@ -2068,9 +2078,18 @@ export async function handleChatPost(
     csvDiff: deps.getCsvDiff?.() ?? null,
   });
 
+  /* 5b. Submission notes. The bundle carries no test report, run instructions
+   *     or design rationale, so retrieval alone leaves the model unable to
+   *     answer "how is it tested?" and it says so. The notes are the text the
+   *     offline assistant answers those questions with, appended after the
+   *     bundle excerpts and labelled as not being bundle output. */
+  const notes = submissionNotes(bundle, question, viewContext?.view ?? null);
+  const contextText = notes ? `${context.text}\n\n${notes.text}` : context.text;
+
   const userTurn =
-    `CONTEXT (verbatim excerpts from the pipeline bundle — the only source you may use):\n` +
-    `${context.text}\n\n` +
+    `CONTEXT (verbatim excerpts from the pipeline bundle` +
+    `${notes ? ", then submission notes" : ""} — the only source you may use):\n` +
+    `${contextText}\n\n` +
     `----\nQUESTION: ${question}`;
 
   /* The transport-neutral request. What the model is asked is decided once,
@@ -2139,7 +2158,9 @@ export async function handleChatPost(
    *    network call and no measurable latency to the request. Unchanged by the
    *    model-selection work: it runs on every live answer, whichever candidate
    *    produced it. */
-  const audit = auditAgainstContext(answer, context.text);
+  // `answerText`, not `answer`: the truncation notice quotes the output cap,
+  // which is not a pipeline figure and was being reported as unverified.
+  const audit = auditAgainstContext(answerText, contextText);
 
   return ok({
     ok: true,
@@ -2150,9 +2171,9 @@ export async function handleChatPost(
     // refuses the key, this one word is the whole diagnosis.
     transport: outcome.transport,
     context: {
-      approxTokens: context.approxTokens,
+      approxTokens: notes ? estimateTokens(contextText) : context.approxTokens,
       budgetTokens: context.budgetTokens,
-      includedIds: context.includedIds,
+      includedIds: notes ? [...context.includedIds, ...notes.ids] : context.includedIds,
       droppedIds: context.droppedIds,
       mentionedCodes: context.mentionedCodes,
       aliasPhrases: context.aliasPhrases,
