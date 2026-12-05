@@ -390,7 +390,10 @@ server-side `/api/chat` route imports. It is:
 This is a public URL spending someone's personal API quota. The route bounds every factor
 of the bill: a **24 KB request body cap**, a **1,200-character question cap**, a
 **6-turn conversation cap** (history is replayed every request, so its cost compounds), the
-**9,000-token context budget**, a **1,400-token output cap**, a **25-second upstream
+**9,000-token context budget** (plus submission notes of at most about 1,200 tokens: the
+row budget, and the test, run, architecture or roadmap notes when the question asks for
+them), a **3,000-token output cap** that covers the model's thinking as well as its answer,
+a **25-second upstream
 timeout**, and a **per-IP rate limit of 20 requests per 5 minutes**.
 
 Stated honestly, because a control you have misjudged is worse than one you know is

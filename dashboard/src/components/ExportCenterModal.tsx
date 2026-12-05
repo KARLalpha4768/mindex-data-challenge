@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import { Badge } from "@/components/ui";
+import { formatCurrency, formatInt } from "@/lib/format";
+import { buildHeadlineFacts } from "@/lib/headlineFacts";
 import type { Bundle, DefectView } from "@/lib/types";
 
 interface Props {
@@ -13,6 +15,8 @@ interface Props {
 
 export default function ExportCenterModal({ isOpen, onClose, bundle, defects }: Props) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const facts = buildHeadlineFacts(bundle);
+  const disposition = facts.disposition;
 
   if (!isOpen) return null;
 
@@ -119,25 +123,31 @@ export default function ExportCenterModal({ isOpen, onClose, bundle, defects }: 
 
   // 6. Generate Executive Architecture Briefing Markdown
   const handleExportBriefingMarkdown = () => {
+    const kept = disposition?.kept ?? facts.factSales;
+    const quarantined = disposition?.quarantined;
+    const dropped = disposition?.dropped;
+    const budgetLine = disposition?.balances
+      ? `${formatInt(kept)} + ${formatInt(quarantined)} + ${formatInt(dropped)} = ${formatInt(disposition.raw)}`
+      : `${formatInt(facts.rawTransactions)} raw transaction rows, ${formatInt(facts.factSales)} fact rows`;
     const md = `# Executive Architecture Briefing: Mindex Data Challenge
-**Candidate:** Karl David
-**Evaluation Date:** 2026-08-08
-**Verification Command:** \`python scripts/verify_submission.py\` (46/46 checks passing)
+**Verification Command:** \`python scripts/verify_submission.py\` (${formatInt(facts.unitTests)} unit tests + ${formatInt(facts.verificationChecks)} verification checks)
 
 ---
 
 ## 1. Executive Summary & Zero-Drift Financial Tie-Out
-- **Gross List Value:** $168,957.80
-- **Trade Discounts Preserved (TX-03):** -$961.48 (20 discounted transactions)
-- **Product Returns Deducted (TX-10):** -$9,952.03 (30 negative return rows)
-- **Net Warehouse Revenue:** **$158,044.29** across 474 fact sales rows.
-- **Reconciliation Delta:** **$0.00** (100% exact tie-out, zero financial drift).
+- **Gross List Value:** ${formatCurrency(facts.grossListValue)}
+- **Trade Discounts Preserved (TX-03):** ${formatCurrency(facts.discountTotal)}
+- **Product Returns (TX-10):** ${formatCurrency(facts.returnsValue)}
+- **Net Warehouse Revenue:** **${formatCurrency(facts.netRevenue)}** across ${formatInt(facts.factSales)} fact sales rows.
+- **Reconciliation Delta:** **$0.00** (tie-out ${formatInt(facts.warehouse.revenue_tie_out_cents ?? 0)} cents).
 
-## 2. Row Budget Conservation (505 Raw Transactions)
-- **474 Kept Fact Rows:** Valid sales transactions in \`fact_sales\`.
-- **16 Quarantined Rows:** Isolated without data loss (\`output/quarantine/\`).
-- **15 Dropped Duplicate Rows:** Exact row duplicates removed (\`TX-09\`).
-- **Total Budget Accounting:** \`474 + 16 + 15 = 505\` rows (100% accounted for).
+## 2. Row Budget (${formatInt(facts.rawTransactions)} Raw Transactions)
+- **${formatInt(kept)} Kept Fact Rows:** Valid sales transactions in \`fact_sales\`.
+- **${formatInt(quarantined)} Quarantined Rows:** Excluded from fact_sales (TX-04, TX-05, TX-07, TX-08).
+- **${formatInt(dropped)} Dropped Duplicate Rows:** Exact row duplicates removed (TX-09), also written to a quarantine file.
+- **Transaction budget:** \`${budgetLine}\`.
+- **Quarantine-file rows:** ${formatInt(facts.quarantineFileRows)}. This count includes the excluded transactions, the dropped duplicates, and store/product evidence rows. It is not a second set of missing sales.
+- **All source files:** ${formatInt(facts.rawAllTables)} raw rows (stores ${formatInt(facts.raw.stores)} + products ${formatInt(facts.raw.products)} + transactions ${formatInt(facts.rawTransactions)}).
 
 ## 3. Star Schema Architecture
 - 1 Central Fact Table (\`fact_sales\`)
