@@ -20,8 +20,9 @@ python scripts/verify_submission.py
 ```
 
 Exit 0 or it is not ready. The command runs the pipeline into a temporary directory, runs the test
-suite, re-checks both READMEs against the artifacts, and independently re-derives every headline
-figure from the raw CSVs and the warehouse. It does not write anything into the repository.
+suite, re-checks both READMEs against the artifacts, and independently re-checks every headline
+figure against the warehouse and pinned reference values (from the raw CSVs it re-counts rows). It
+does not write anything into the repository.
 
 ## The three rules that are enforced, not requested
 

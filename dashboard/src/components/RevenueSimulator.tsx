@@ -59,7 +59,7 @@ export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
       factRows += fkOrphans;
       quarantineRows -= fkOrphans;
       dataQualityAlerts.push(
-        `Injected ${formatInt(fkOrphans)} foreign-key violations into fact_sales (${formatInt(storeOrphans)} orphaned stores, ${formatInt(productOrphans)} orphaned products).`
+        `Would inject ${formatInt(fkOrphans)} foreign-key violations into fact_sales (${formatInt(storeOrphans)} orphaned stores, ${formatInt(productOrphans)} orphaned products). With foreign keys enforced, as in this warehouse, the load would abort instead.`
       );
     }
 
@@ -69,6 +69,16 @@ export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
       quarantineRows -= dataQuarantineRows;
       dataQualityAlerts.push(
         `Ingested ${formatInt(zeroQuantityRows)} zero-quantity transactions and ${formatInt(futureDatedRows)} post-dated rows.`
+      );
+    }
+
+    // Toggles 3 and 4 change row counts only. The rows they let in carry real
+    // revenue (the audit notes give the amounts), which this simulator does not
+    // model, so it must not report "$0.00 drift" while either is on.
+    const revenueModeled = !bypassFkQuarantine && !bypassDataQuarantine;
+    if (!revenueModeled) {
+      dataQualityAlerts.push(
+        "Revenue effect not modeled: the rows let in here carry real revenue (see the TX-04, TX-05 and TX-08 audit notes), so the drift shown leaves it out."
       );
     }
 
@@ -84,6 +94,7 @@ export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
       quarantineRows,
       dataQualityAlerts,
       isBaseline,
+      revenueModeled,
     };
   }, [
     baselineRevenue,
@@ -179,16 +190,20 @@ export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
           <div className="flex items-baseline gap-2">
             <span
               className={`text-xl font-bold font-mono ${
-                simulated.revenueDelta === 0 ? "text-ok" : "text-critical"
+                simulated.revenueModeled && simulated.revenueDelta === 0 ? "text-ok" : "text-critical"
               }`}
             >
-              {formatCurrency(simulated.revenueDelta)}
+              {simulated.revenueModeled ? formatCurrency(simulated.revenueDelta) : "Not modeled"}
             </span>
           </div>
           <div className="text-2xs text-ink-dim flex items-center justify-between pt-1">
             <span>Status:</span>
             <span className="font-semibold text-ink">
-              {simulated.revenueDelta === 0 ? "100% Reconciled" : "Artificial Distortion"}
+              {!simulated.revenueModeled
+                ? "Unknown: rows let in"
+                : simulated.revenueDelta === 0
+                  ? "100% Reconciled"
+                  : "Artificial Distortion"}
             </span>
           </div>
         </div>
@@ -421,7 +436,7 @@ export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
             <span className="text-ok text-lg">🛡️</span>
             <div>
               <div className="font-semibold text-xs text-ok">
-                Production-Ready Financial Integrity Confirmed
+                Baseline: every raw row accounted for
               </div>
               <p className="text-2xs text-ink-dim mt-0.5">
                 All {formatInt(facts.rawTransactions)} transactions strictly accounted for:{" "}
@@ -430,7 +445,7 @@ export default function RevenueSimulator({ facts }: { facts: HeadlineFacts }) {
               </p>
             </div>
           </div>
-          <Badge tone="ok">Audit Proof</Badge>
+          <Badge tone="ok">Baseline</Badge>
         </div>
       )}
     </div>

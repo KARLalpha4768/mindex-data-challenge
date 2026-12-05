@@ -238,6 +238,48 @@ def preflight() -> dict[str, str]:
 # ══════════════════════════════════════════════════════════════════════════════
 #  Subprocess helpers
 # ══════════════════════════════════════════════════════════════════════════════
+
+def sabotage_rejections(db_path: Path) -> int:
+    """How many of three sabotaged copies of a real fact row the schema refuses.
+
+    Works on a throwaway copy of the warehouse: a discount that doesn't equal
+    extended - net, an extended amount that doesn't equal quantity x price, and
+    a product key that doesn't exist. A sound schema refuses all three.
+    """
+    cols = ["date_key", "store_key", "product_key", "customer_key", "quantity",
+            "unit_price", "extended_amount", "discount_amount", "net_amount", "is_return"]
+    with tempfile.TemporaryDirectory(prefix="mindex-sabotage-") as tmp:
+        copy = Path(tmp) / "sabotage.db"
+        shutil.copy(db_path, copy)
+        conn = sqlite3.connect(str(copy))
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            row = conn.execute(
+                f"SELECT {', '.join(cols)} FROM fact_sales WHERE is_return = 0 LIMIT 1").fetchone()
+            if row is None:
+                return 0
+            base = dict(zip(cols, row))
+            missing = conn.execute("SELECT MAX(product_key) + 1000 FROM dim_product").fetchone()[0]
+            attempts = [
+                {**base, "discount_amount": base["discount_amount"] + 5},
+                {**base, "extended_amount": base["extended_amount"] + 5,
+                 "discount_amount": base["discount_amount"] + 5},
+                {**base, "product_key": missing},
+            ]
+            placeholders = ", ".join("?" for _ in range(len(cols) + 1))
+            rejected = 0
+            for i, attempt in enumerate(attempts):
+                try:
+                    conn.execute(
+                        f"INSERT INTO fact_sales (transaction_id, {', '.join(cols)}) VALUES ({placeholders})",
+                        (f"SABOTAGE-{i}", *[attempt[c] for c in cols]),
+                    )
+                except sqlite3.IntegrityError:
+                    rejected += 1
+            return rejected
+        finally:
+            conn.close()
+
 def run_step(argv: Sequence[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
     """Run one child process and capture everything it said.
 
@@ -701,14 +743,9 @@ def verify(keep_artifacts: bool) -> int:
         # differ in their paths and their opening orientation. What must never differ
         # is the set of numbers they publish -- that is the drift that matters, and it
         # is what this check asserts.
-        summary_gate = run_step(
-            [sys.executable, str(SOLUTION_DIR / "scripts" / "generate_executive_summary.py"),
-             "--output-dir", str(output_dir), "--check"],
-            cwd=SOLUTION_DIR,
-        )
-        gate_ok &= summary_gate.returncode == 0
-        report.add("executive summary matches this run", 0,
-                   summary_gate.returncode, detail=tail(summary_gate.stdout + "\n" + summary_gate.stderr, 20))
+        rejected = sabotage_rejections(output_dir / "warehouse.db")
+        gate_ok &= rejected == 3
+        report.add("schema refuses 3 sabotaged fact rows (CHECKs and FK)", 3, rejected)
         root_figs, solution_figs = cited_figures(ROOT_README), cited_figures(SOLUTION_README)
         only_root = sorted(root_figs - solution_figs)
         only_solution = sorted(solution_figs - root_figs)

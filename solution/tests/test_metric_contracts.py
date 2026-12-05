@@ -31,6 +31,7 @@ the metric can fail.
 from __future__ import annotations
 
 import datetime as dt
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -450,19 +451,38 @@ class TestReconciliationDeltaIsFalsifiable:
         for name, value in _delta_columns(row).items():
             assert str(value) != "-0.0", f"{name} serialises as -0.0; add + 0.0 before rounding"
 
-    def test_schema_rejects_the_inconsistent_row(self) -> None:
-        """The production CHECK constraints would refuse the fixture above.
+    def test_schema_rejects_the_inconsistent_row(self, golden_run, tmp_path: Path) -> None:
+        """The production schema refuses sabotaged rows through the front door.
 
         Documents *why* the M6 fixtures bypass ``schema.sql``: the real schema
-        enforces ``ABS(discount_amount − (extended_amount − net_amount)) <=
-        0.01`` per row, so the sabotage is unloadable through the front door.
-        That constraint is genuine defence-in-depth, and asserting it here keeps
-        the bypass honest — if the CHECK were ever dropped, this fails.
+        refuses an inconsistent row outright. This copies the golden warehouse
+        and inserts three variants of a real fact row: a discount that doesn't
+        equal extended − net, an extended amount that doesn't equal quantity ×
+        price, and a product key that doesn't exist. SQLite itself must refuse
+        each one; if a CHECK or the foreign key were ever dropped, this fails.
         """
-        schema_text = (Path(__file__).resolve().parents[1] / "src" / "warehouse" / "schema.sql").read_text(encoding="utf-8")
-        normalized = " ".join(schema_text.split())
-        assert "ABS(discount_amount - (extended_amount - net_amount))" in normalized, (
-            "fact_sales must keep its per-row discount CHECK; it is the constraint "
-            "that stops an inconsistent row reaching the warehouse at all."
-        )
-        assert "ABS(extended_amount - (quantity * unit_price))" in normalized
+        db = tmp_path / "sabotage.db"
+        shutil.copy(golden_run.config.db_path, db)
+        conn = sqlite3.connect(str(db))
+        conn.execute("PRAGMA foreign_keys = ON")
+        cols = ["date_key", "store_key", "product_key", "customer_key", "quantity",
+                "unit_price", "extended_amount", "discount_amount", "net_amount", "is_return"]
+        base = dict(zip(cols, conn.execute(
+            f"SELECT {', '.join(cols)} FROM fact_sales WHERE is_return = 0 LIMIT 1").fetchone()))
+        missing_product = conn.execute("SELECT MAX(product_key) + 1000 FROM dim_product").fetchone()[0]
+        attempts = [
+            ("CHECK constraint failed", {**base, "discount_amount": base["discount_amount"] + 5}),
+            ("CHECK constraint failed", {**base, "extended_amount": base["extended_amount"] + 5,
+                                         "discount_amount": base["discount_amount"] + 5}),
+            ("FOREIGN KEY constraint failed", {**base, "product_key": missing_product}),
+        ]
+        placeholders = ", ".join("?" for _ in range(len(cols) + 1))
+        try:
+            for i, (expected_error, row) in enumerate(attempts):
+                with pytest.raises(sqlite3.IntegrityError, match=expected_error):
+                    conn.execute(
+                        f"INSERT INTO fact_sales (transaction_id, {', '.join(cols)}) VALUES ({placeholders})",
+                        (f"SABOTAGE-{i}", *[row[c] for c in cols]),
+                    )
+        finally:
+            conn.close()

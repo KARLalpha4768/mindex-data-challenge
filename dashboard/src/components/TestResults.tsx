@@ -112,7 +112,7 @@ export default function TestResults({
             <span className="font-mono text-ink">{formatInt(facts.quarantineFileRows)}</span> quarantine-file rows
             {disposition?.balances && (
               <span className="mt-1 block text-xs text-ink-faint">
-                Includes the {formatInt(disposition.quarantined)} excluded transactions, the {formatInt(disposition.dropped)} dropped duplicates, and {formatInt(facts.otherQuarantineFileRows)} store/product evidence rows
+                Includes the {formatInt(disposition.quarantined)} excluded transactions, the {formatInt(disposition.dropped)} dropped duplicates, and {formatInt(facts.otherQuarantineFileRows)} store/product quarantine rows (evidence kept plus dropped duplicates)
               </span>
             )}
           </li>

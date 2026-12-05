@@ -295,10 +295,11 @@ DEFECT_CATALOG: dict[DefectCode, DefectSpec] = {
         decision=(
             "Treat it as a slowly-changing attribute, not a duplicate. Both versions are "
             "quarantined to output/quarantine/products__PR-02.csv with the delta stated. For "
-            "dim_product, which must have one row per product_id, the later-appearing (higher) "
-            "price is elected as the current list price on the explicit assumption that the "
-            "appended record is the newer extract; the assumption is written into the audit "
-            "note so it can be contradicted."
+            "dim_product, which must have one row per product_id, the higher price is elected "
+            "as the current list price by an explicit MAX policy. The file has no effective "
+            "date, so neither row can be shown to be newer (the higher price is actually the "
+            "earlier of the two rows); MAX is a deterministic placeholder, and the assumption "
+            "is written into the audit note so it can be contradicted."
         ),
         rationale=(
             "This is the trap in products.csv. drop_duplicates(subset=['product_id']) removes "
