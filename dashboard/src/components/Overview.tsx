@@ -96,7 +96,7 @@ export default function Overview({
   const cleanCounts = facts.cleaned;
   const disposition = facts.disposition;
   const factLine = disposition?.balances
-    ? `${formatInt(disposition.kept)} kept + ${formatInt(disposition.quarantined)} quarantined + ${formatInt(disposition.dropped)} duplicates dropped = ${formatInt(disposition.raw)} transaction rows. Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows (the ${formatInt(disposition.quarantined)} excluded, the ${formatInt(disposition.dropped)} dropped duplicates, and ${formatInt(facts.otherQuarantineFileRows)} store/product evidence rows). Cleaned tables sum to ${formatInt(facts.cleanedAllTables)} — stores + products + transactions, not a fact-table count.`
+    ? `${formatInt(disposition.kept)} kept + ${formatInt(disposition.quarantined)} quarantined + ${formatInt(disposition.dropped)} duplicates dropped = ${formatInt(disposition.raw)} transaction rows. Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows (the ${formatInt(disposition.quarantined)} excluded, the ${formatInt(disposition.dropped)} dropped duplicates, and ${formatInt(facts.otherQuarantineFileRows)} store/product quarantine rows (evidence kept plus dropped duplicates)). Cleaned tables sum to ${formatInt(facts.cleanedAllTables)} — stores + products + transactions, not a fact-table count.`
     : `${formatInt(facts.factSales)} fact rows. Quarantine files hold ${formatInt(facts.quarantineFileRows)} rows.`;
   // WHY count from the bundle rather than write "5" or "6": the metric registry
   // has changed size twice during this project, and each time a hardcoded
@@ -365,7 +365,7 @@ export default function Overview({
               Data ingestion context
             </h4>
             <p className="text-ink-dim">
-              Ingests 505 point-of-sale line items, store dimension masters, and catalog list prices. Identifies and reconciles <strong>17 distinct defect classes</strong>: multi-format dates, string currency formatting, 20 silent order discounts (5–20%), duplicate PKs (S007), $0.00 catalog prices (P027), orphan FKs, and negative returns.
+              Ingests 505 point-of-sale line items, store dimension masters, and catalog list prices. Identifies and reconciles <strong>17 distinct defect classes</strong>: multi-format dates, string currency formatting, 20 silent line-item discounts (5–20%), duplicate PKs (S007), $0.00 catalog prices (P027), orphan FKs, and negative returns.
             </p>
           </div>
 
@@ -385,7 +385,7 @@ export default function Overview({
               3. Zero-Drift Revenue Tie-Out (TX-03)
             </h3>
             <p className="text-ink-dim">
-              Net revenue of <strong>{formatCurrency(netRevenue)}</strong> across {formatInt(facts.rawTransactions)} raw transactions reconciles to warehouse fact rows with <strong>$0.00 drift delta</strong>. Preserving reported net totals avoided inventing {formatCurrency(discountTotal)} in phantom revenue that naive <code className="font-mono text-ink">qty &times; price</code> recalculation would have introduced.
+              Net revenue of <strong>{formatCurrency(netRevenue)}</strong> across {formatInt(facts.factSales)} warehouse fact rows (from {formatInt(facts.rawTransactions)} raw transaction rows) reconciles to the source with <strong>$0.00 drift delta</strong>. Preserving reported net totals avoided inventing {formatCurrency(discountTotal)} in phantom revenue that naive <code className="font-mono text-ink">qty &times; price</code> recalculation would have introduced.
             </p>
           </div>
 
@@ -517,7 +517,7 @@ export default function Overview({
               </div>
               <div className="text-xs font-bold text-accent mt-1">Silent Discounts</div>
               <p className="text-2xs text-ink-dim mt-0.5">
-                20 orders with 5%–20% discounts preserved instead of erased by recalculation.
+                20 line items with 5%–20% discounts preserved instead of erased by recalculation.
               </p>
             </div>
             <div className="pt-2 border-t border-accent/20">

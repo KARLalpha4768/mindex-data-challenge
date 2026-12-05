@@ -1,5 +1,7 @@
 # ADVERSARIAL VERIFICATION REPORT
 
+> **Historical snapshot (August 4, 2026).** Counts and statuses below describe the repo on that date. For the current state, run `python scripts/verify_submission.py`.
+
 **Auditor:** Agent 10 (independent verification)
 **Date:** 2026-08-04
 **Scope:** `solution/` pipeline, warehouse, analytics, tests, docs, and `dashboard/` bundle

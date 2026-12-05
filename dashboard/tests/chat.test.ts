@@ -459,7 +459,7 @@ async function main(): Promise<void> {
     JSON.stringify(headlines.disposition),
   );
   check(
-    "quarantine-file rows are 38, with 7 evidence rows besides the transaction disposition",
+    "quarantine-file rows are 38, with 7 store/product rows (evidence plus dropped duplicates) besides the transaction disposition",
     headlines.quarantineFileRows === 38 && headlines.otherQuarantineFileRows === 7,
     `${headlines.quarantineFileRows} / ${headlines.otherQuarantineFileRows}`,
   );

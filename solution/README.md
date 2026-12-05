@@ -17,6 +17,7 @@ so if a figure here has gone stale, the build fails rather than the document lyi
 | **The submission** | [`solution/`](solution/) — `src/`, `tests/`, `data/raw/`, `scripts/`, `output/` |
 | **The dashboard** | [`dashboard/`](dashboard/) — Next.js evidence viewer over the same artifacts |
 | **Verify all of it** | `python scripts/verify_submission.py` — one command, no arguments |
+| **Running it on AWS** | [`docs/AWS_DESIGN.md`](docs/AWS_DESIGN.md) — how this maps to S3, Glue, Athena and Step Functions (a design, not deployed) |
 
 ```bash
 pip install -r requirements.txt
@@ -26,8 +27,8 @@ python scripts/verify_submission.py
 That single command runs the full pipeline into a temporary directory, runs the
 <!-- fig:test_count -->88<!-- /fig -->-test suite, re-checks every published figure in this document
 and in `solution/README.md` against the artifacts it just produced, and then independently
-re-derives the headline numbers from the raw CSVs and the warehouse using nothing but the standard
-library. It prints a pass/fail table and exits non-zero if anything disagrees. Expect it to take
+re-checks the headline numbers against the warehouse and pinned reference values, and re-counts the
+raw CSV rows, using nothing but the standard library. It prints a pass/fail table and exits non-zero if anything disagrees. Expect it to take
 under a minute.
 
 > **Architectural Guard on Root Directories:** `src/` and `tests/` at the repository root are
@@ -268,9 +269,9 @@ and because the source shuffle puts the higher price first, *which* price surviv
 | `dim_product` | `list_unit_price` | <!-- fig:p005_dim_price -->$150.11<!-- /fig --> | Current list price — a **reference attribute** |
 | `fact_sales` | `unit_price` | <!-- fig:p005_fact_price -->$141.61<!-- /fig --> | Price **as transacted**, on all <!-- fig:p005_fact_rows -->19<!-- /fig --> kept P005 rows |
 
-The dimension elects the higher price by an explicit `MAX` policy, on the stated assumption that the
-appended record is the newer extract — an assumption written into the audit note so it can be
-contradicted. `MAX` is chosen over "last row wins" specifically because it is *order-independent*: a
+The dimension elects the higher price by an explicit `MAX` policy. The file has no effective date, so
+neither row can be shown to be newer (the higher price is actually the earlier of the two rows): `MAX`
+is a deterministic placeholder, written into the audit note so it can be contradicted. `MAX` is chosen over "last row wins" specifically because it is *order-independent*: a
 re-sorted extract cannot change the warehouse.
 
 Why this is safe rather than merely arbitrary: **revenue never reads the dimension.**
@@ -399,8 +400,10 @@ dropped row.
 
 ### CHECK constraints are load-bearing, not decorative
 
-An adversarial audit attempted to sabotage the warehouse directly. Three attempts were rejected
-outright by these constraints:
+Three sabotaged copies of a real fact row are refused outright: an extended amount that doesn't equal
+quantity × price, a discount that doesn't equal extended − net, and a product key that doesn't exist
+(the foreign key). Both the test suite and the verification command re-run those inserts. The fact
+table's main CHECKs:
 
 ```sql
 CHECK (ABS(extended_amount - (quantity * unit_price)) <= 0.01)
